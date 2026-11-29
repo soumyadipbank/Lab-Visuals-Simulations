@@ -18,7 +18,7 @@
       effect: { cold: [0.02, 'From cold neutral solution BaCO₃/Ba₃(PO₄)₂ can co-precipitate and fine crystals form (results high and hard to filter).'], fast: [0.02, 'Fast addition gives high supersaturation: tiny crystals that trap (occlude) BaCl₂ (result high).'], now: [-0.025, 'Without digestion the fine particles do not grow and some pass through the filter (result low).'] } },
   };
   PX.add({
-    id: 'gravimetry', area: 'Inorganic preparations & gravimetry', title: 'Gravimetric estimation (Ni–DMG, chloride, sulfate)', short: 'Precipitate, filter, dry to constant mass, calculate', aspect: 0.45,
+    id: 'gravimetry', area: 'Inorganic preparations & gravimetry', title: 'Gravimetric estimation (Ni–DMG, chloride, sulfate)', short: 'Precipitate, filter, dry to constant mass, calculate', aspect: 0.52,
     steps: ['Choose the estimation and the conditions. Correct conditions give a pure, filterable precipitate of known composition; wrong ones cause errors that you will see in the result.', 'Heat the empty crucible (sintered glass for Ni–DMG and AgCl; porcelain for BaSO₄, which is ignited), cool it in a desiccator and weigh. Repeat until two weighings agree within 0.0003 g (constant mass).', 'Precipitate, filter through the crucible and wash. Dry (or ignite), cool and weigh, again until constant mass.', 'Analyte = mass of precipitate × gravimetric factor (M_analyte / M_precipitate).'],
     begin: () => ({}),
     custom(api, S) {
@@ -27,17 +27,19 @@
         const d = GRAV[st.a]; st.cond = {}; d.conds.forEach((c) => (st.cond[c[0]] = 'ok'));
         st.trueAmt = d.sample === 'sol' ? Number((1.2 + Math.random() * 1.4).toFixed(3)) : Number((30 + Math.random() * 25).toFixed(2)); // g/L Ni or % analyte
         st.sm = d.sample === 'sol' ? 25.0 : Number((0.28 + Math.random() * 0.12).toFixed(4));
-        st.w = []; st.stage = 0; st.n = 0; st.pptMass = null;
+        st.w = []; st.stage = 0; st.n = 0; st.pptMass = null; st.seq = null; st.loc = 'des'; st.lastM = null;
         render();
       };
       const render = () => {
         const d = GRAV[st.a];
         $p('params').innerHTML = '<div class="two-col">' + sel('gA', 'Estimation', Object.keys(GRAV).map((k) => [k, GRAV[k].name]), st.a) + d.conds.map((c) => sel('gC_' + c[0], c[1], c[2], st.cond[c[0]])).join('') + '</div><p class="sub">Sample: ' + (d.sample === 'sol' ? '25.0 mL of the Ni²⁺ solution' : st.sm.toFixed(4) + ' g of the salt') + '. ' + d.dry + ' in a ' + d.cru + '.</p>';
-        $p('actions').innerHTML = btn('cru', 'Heat, cool, weigh empty crucible', st.stage === 0, st.stage !== 0 ? ' disabled' : '') + btn('ppt', 'Precipitate, filter, wash', st.stage === 1, st.stage !== 1 ? ' disabled' : '') + btn('dry', d.dry.split(' ')[0] + ', cool, weigh', st.stage === 2, st.stage !== 2 ? ' disabled' : '') + btn('reset', 'Start again');
+        const off = (k) => (st.seq || st.stage !== k ? ' disabled' : '');   /* buttons wait while the bench animation runs */
+        $p('actions').innerHTML = btn('cru', 'Heat, cool, weigh empty crucible', st.stage === 0, off(0)) + btn('ppt', 'Precipitate, filter, wash', st.stage === 1, off(1)) + btn('dry', d.dry.split(' ')[0] + ', cool, weigh', st.stage === 2, off(2)) + btn('reset', 'Start again');
         api.table('Weighings', [{ k: 'what', label: 'Weighing' }, { k: 'm', label: 'mass / g', dp: 4 }], st.w);
         api.readouts([['Sample', d.sample === 'sol' ? '25.0 mL' : st.sm.toFixed(4) + ' g'], ['Precipitate', d.ppt]]);
       };
       const $p = api.$;
+      st.rerender = render;   /* the drawing calls this when a bench sequence ends */
       const constant = (stage) => { const r = st.w.filter((x) => x.stage === stage); return r.length >= 2 && Math.abs(r[r.length - 1].m - r[r.length - 2].m) <= 0.0003; };
       const finish = () => {
         const d = GRAV[st.a], massPpt = st.w.filter((x) => x.stage === 2).pop().m - st.w.filter((x) => x.stage === 0).pop().m, f = d.Ma / d.Mp;
@@ -50,30 +52,225 @@
       api.$('actions').onclick = (ev) => {
         const b = ev.target.closest('[data-a]'); if (!b || b.disabled) return; const d = GRAV[st.a];
         if (b.dataset.a === 'reset') { setup(); api.msg(''); api.answer(null); return; }
-        if (b.dataset.a === 'cru') { const n = st.w.filter((x) => x.stage === 0).length; const m = st.crucible + 0.0015 * Math.pow(0.18, n) + N(0.00008); st.w.push({ stage: 0, what: 'empty crucible, heating ' + (n + 1), m }); if (constant(0)) { st.stage = 1; api.msg('Constant mass: the crucible is ready.', 'ok'); } else api.msg('Not yet constant: heat, cool and weigh again.'); }
+        // every action plays on the bench first; the weighing appears in the table when the crucible reaches the balance
+        const ign = st.a === 'so4', target = ign ? 800 : st.a === 'ni' ? 115 : 140;
+        const start = (kind, o) => { st.seq = { kind, t0: S.t, from: st.loc, ...o }; };
+        if (b.dataset.a === 'cru') {
+          const n = st.w.filter((x) => x.stage === 0).length, m = st.crucible + 0.0015 * Math.pow(0.18, n) + N(0.00008);
+          api.msg(ign ? 'Igniting the empty crucible over the burner…' : 'Heating the empty crucible in the oven…');
+          start('cycle', { dur: 6.6, ign, target, wet: 0, char: false, m, onDone: () => {
+            st.w.push({ stage: 0, what: 'empty crucible, heating ' + (n + 1), m }); st.lastM = m;
+            if (constant(0)) { st.stage = 1; api.msg('Constant mass: the crucible is ready.', 'ok'); } else api.msg('Not yet constant: heat, cool and weigh again.');
+          } });
+        }
         if (b.dataset.a === 'ppt') {
           st.used = { ...st.cond }; let rel = 0; Object.keys(st.used).forEach((k) => { if (st.used[k] !== 'ok') rel += d.effect[st.used[k]][0]; });
           const analyteG = d.sample === 'sol' ? st.trueAmt * 0.025 : (st.trueAmt / 100) * st.sm;
-          st.pptMass = (analyteG / (d.Ma / d.Mp)) * (1 + rel) * (1 - 0.002 * Math.random()); st.stage = 2; S.anim = { t: 0, dur: 2.5, kind: 'ppt' };
-          api.msg('The ' + d.ppt + ' was precipitated, collected in the crucible and washed.');
+          st.pptMass = (analyteG / (d.Ma / d.Mp)) * (1 + rel) * (1 - 0.002 * Math.random());
+          api.msg('Precipitating ' + d.ppt + '…');
+          start('ppt', { dur: 7.6, onDone: () => { st.stage = 2; api.msg('The ' + d.ppt + ' was precipitated, collected ' + (ign ? 'on ashless filter paper, folded into the crucible' : 'in the crucible') + ' and washed.'); } });
         }
-        if (b.dataset.a === 'dry') { const n = st.w.filter((x) => x.stage === 2).length; const m = st.crucible + st.pptMass + 0.012 * Math.pow(0.15, n) + N(0.00008); st.w.push({ stage: 2, what: 'crucible + precipitate, ' + (n + 1), m }); if (constant(2)) { st.stage = 3; finish(); } else api.msg('Not yet constant mass: water is still being lost. Heat, cool and weigh again.'); }
+        if (b.dataset.a === 'dry') {
+          const n = st.w.filter((x) => x.stage === 2).length, m = st.crucible + st.pptMass + 0.012 * Math.pow(0.15, n) + N(0.00008);
+          api.msg(ign ? (n ? 'Igniting again…' : 'Charring the paper, then igniting the precipitate…') : 'Drying the precipitate in the oven…');
+          start('cycle', { dur: 6.6, ign, target, wet: Math.pow(0.15, n), char: ign && n === 0, ppt: true, m, onDone: () => {
+            st.w.push({ stage: 2, what: 'crucible + precipitate, ' + (n + 1), m }); st.lastM = m;
+            if (constant(2)) { st.stage = 3; finish(); } else api.msg('Not yet constant mass: water is still being lost. Heat, cool and weigh again.');
+          } });
+        }
         render();
       };
       setup();
     },
     draw(g, w, h, s, c, S) {
-      const st = S.g; if (!st) return; const d = GRAV[st.a];
-      // balance
-      g.fillStyle = TH.stand; g.fillRect(w * 0.08, h * 0.75, w * 0.3, h * 0.12); g.fillStyle = '#0d0618'; g.fillRect(w * 0.1, h * 0.775, w * 0.26, h * 0.07);
-      const last = st.w.length ? st.w[st.w.length - 1].m.toFixed(4) + ' g' : '0.0000 g'; g.fillStyle = '#7cf0b4'; g.font = '700 ' + Math.min(Math.max(10, w * 0.022), (w * 0.26) / 6.5) + 'px ui-monospace, monospace'; g.textAlign = 'center'; g.fillText(last, w * 0.23, h * 0.825);
-      // crucible on the balance
-      g.fillStyle = '#d6d0c4'; g.beginPath(); g.moveTo(w * 0.18, h * 0.55); g.lineTo(w * 0.28, h * 0.55); g.lineTo(w * 0.26, h * 0.74); g.lineTo(w * 0.2, h * 0.74); g.fill();
-      if (st.stage >= 2) { g.fillStyle = d.col; g.fillRect(w * 0.205, h * 0.68, w * 0.05, h * 0.05); }
-      // precipitation beaker
-      const an = S.anim && S.anim.kind === 'ppt' ? Math.min(1, S.anim.t / S.anim.dur) : st.stage >= 2 ? 1 : 0;
-      K.beaker(g, w * 0.55, h * 0.88, w * 0.22, h * 0.55, st.a === 'ni' ? '#a8d8a0' : '#dbe9f2', 0.6);
-      if (an > 0) for (let i = 0; i < 40 * an; i++) { g.fillStyle = K.rgba(d.col, 0.9); g.fillRect(w * 0.56 + ((i * 47) % (w * 0.2)), h * 0.86 - (i % 4) * 3 - (1 - an) * h * 0.2 * ((i % 7) / 7), 4, 3); }
+      const st = S.g; if (!st) return; const d = GRAV[st.a], ign = st.a === 'so4', LT = TH.light;
+      const yb = h * 0.9, cw = Math.max(15, w * 0.045), ch = cw * 0.85;
+      const cl = (u) => Math.max(0, Math.min(1, u)), ease = (u) => { u = cl(u); return u * u * (3 - 2 * u); }, lerp = (a, b, u) => a + (b - a) * u;
+      const span = (T, a, b) => cl((T - a) / (b - a));
+      // stations (x, y = where the crucible's base sits)
+      const POS = { heat: ign ? [w * 0.13, h * 0.62] : [w * 0.13, h * 0.745], des: [w * 0.34, h * 0.72], bal: [w * 0.535, h * 0.745], filt: ign ? [w * 0.65, yb] : [w * 0.9, h * 0.56] };
+      const BK = { x: w * 0.74, y: h * 0.835, bw: w * 0.075, bh: h * 0.24 };   /* beaker on the hot plate */
+      const sol = st.a === 'ni' ? '#a8d8a0' : '#dbe9f2';
+
+      // ---------- where everything is at this moment
+      const q = st.seq, T = q ? S.t - q.t0 : 0;
+      let pos = POS[st.loc] || POS.des, moving = false, hot = 0, heatOn = 0, desOpen = 0, plate = 0, drops = 0, cloud = 0, settle = 0;
+      let tilt = 0, flow = 0, left = st.stage >= 2 ? 0 : 1, inCru = st.stage >= 2 ? 1 : 0, inPaper = 0, filtrate = st.stage >= 2 ? 1 : 0, paperFly = -1;
+      let weighU = -1, steam = 0, smoke = 0, ovenT = 25, cap = '';
+      const path = (a, b, u) => { const e = ease(u); return [lerp(a[0], b[0], e), lerp(a[1], b[1], e) - Math.sin(Math.PI * e) * h * 0.16]; };
+      if (q && q.kind === 'cycle') {
+        const A = POS[q.from] || POS.des;
+        if (T < 0.7) { pos = path(A, POS.heat, T / 0.7); moving = true; cap = 'Tongs: crucible to the ' + (q.ign ? 'burner' : 'oven'); }
+        else if (T < 3.1) {
+          pos = POS.heat; heatOn = ease(span(T, 0.7, 1.2));
+          const k = span(T, 0.7, 3.1);
+          if (q.ign) { hot = ease(span(T, 0.9, 1.9)) * (q.char ? ease(span(T, 1.6, 2.6)) : 1); smoke = q.char ? Math.sin(Math.PI * span(T, 0.8, 2.2)) : 0; }
+          steam = q.ppt && !q.ign ? q.wet * (1 - 0.6 * k) : q.ppt && q.ign && !q.char ? q.wet * 0.6 * (1 - k) : 0;
+          cap = q.ign ? (smoke > 0.15 ? 'Charring the filter paper off (lid ajar, gentle flame)' : 'Igniting at about ' + q.target + ' °C: the crucible glows red') : 'Heating in the drying oven at ' + q.target + ' °C' + (steam > 0.05 ? ': water leaves the precipitate' : '');
+        } else if (T < 3.8) { pos = path(POS.heat, POS.des, (T - 3.1) / 0.7); moving = true; desOpen = 1; cap = 'Hot crucible into the desiccator'; }
+        else if (T < 5.2) { pos = POS.des; desOpen = T < 4.0 ? 1 : 0; cap = 'Cooling in the desiccator (dry air over silica gel): a hot crucible would weigh low'; }
+        else if (T < 5.8) { pos = path(POS.des, POS.bal, (T - 5.2) / 0.6); moving = true; desOpen = T < 5.45 ? 1 : 0; cap = 'Cooled crucible to the balance'; }
+        else { pos = POS.bal; weighU = span(T, 5.8, 6.4); cap = 'Weighing…'; }
+        if (q.ign && T >= 3.1) hot = Math.exp(-(T - 3.1) / 0.6);
+        heatOn = T < 3.1 ? heatOn : Math.max(0, 1 - (T - 3.1) / 0.4);
+        ovenT = lerp(25, q.target, ease(span(T, 0.7, 1.6))) - (T > 3.1 ? (q.target - 25) * ease(span(T, 3.1, 6)) : 0);
+      } else if (q && q.kind === 'ppt') {
+        const A = POS[q.from] || POS.des;
+        plate = ease(span(T, 0.5, 1.0)) * (1 - span(T, 6.4, 7.0));
+        if (T < 0.7) { pos = path(A, POS.filt, T / 0.7); moving = true; cap = ign ? 'Clean crucible aside; filter funnel with ashless paper ready' : 'Crucible into the adapter on the suction flask'; }
+        else pos = POS.filt;
+        left = 1; inCru = 0; filtrate = 0;
+        drops = T > 0.9 && T < 3.0 ? 1 : 0;
+        cloud = ease(span(T, 1.0, 3.0)); settle = ease(span(T, 2.6, 3.6));
+        if (T >= 0.7 && T < 3.6) cap = 'Hot solution: adding ' + (st.a === 'ni' ? 'alcoholic DMG' : st.a === 'cl' ? 'AgNO₃' : 'BaCl₂') + ' dropwise with stirring';
+        if (T >= 3.0 && T < 3.6) cap = st.a === 'ni' ? 'Scarlet Ni(DMG)₂ settles' : st.a === 'cl' ? 'Curdy AgCl coagulates in the hot solution' : 'Digesting: the fine BaSO₄ crystals grow';
+        tilt = ease(span(T, 3.6, 4.1)) * (1 - ease(span(T, 6.3, 6.9)));
+        flow = T > 4.1 && T < 6.1 ? 1 : 0;
+        const fk = ease(span(T, 4.1, 6.1));
+        left = 1 - fk; filtrate = fk;
+        if (ign) { inPaper = fk; if (T > 6.9) { inPaper = 0; } paperFly = T >= 6.9 ? span(T, 6.9, 7.5) : -1; inCru = T >= 7.5 ? 1 : 0; }
+        else inCru = fk;
+        if (T >= 3.6 && T < 6.1) cap = ign ? 'Filtering through ashless filter paper' : 'Filtering under suction through the sintered crucible';
+        if (T >= 5.6 && T < 6.3) cap = 'Washing the precipitate' + (st.a === 'cl' ? ' with dilute HNO₃' : st.a === 'so4' ? ' with hot water until free of chloride' : ' with hot water');
+        if (ign && T >= 6.9) cap = 'Paper with the precipitate folded into the crucible';
+      }
+      if (q && T >= q.dur) {   // sequence finished: settle the state, then report
+        st.loc = q.kind === 'cycle' ? 'bal' : 'filt'; st.seq = null; q.onDone(); S.g === st && st.rerender && st.rerender();
+      }
+      K.caption(cap);
+
+      // ---------- heater: drying oven (Ni, Cl) or tripod + pipeclay triangle + Bunsen burner (BaSO₄)
+      const hx = w * 0.13;
+      if (!ign) {
+        const ox = w * 0.03, ow = w * 0.2, oy = h * 0.3;
+        g.fillStyle = LT ? '#d9d4e2' : '#2c1f45'; g.fillRect(ox, oy, ow, yb - oy);
+        g.fillStyle = LT ? '#eeeaf4' : '#170d29'; g.fillRect(ox + w * 0.015, oy + h * 0.08, ow - w * 0.03, yb - oy - h * 0.1);
+        if (heatOn > 0) { const gl = g.createLinearGradient(0, yb - h * 0.02, 0, oy + h * 0.08); gl.addColorStop(0, 'rgba(255,120,40,' + (0.28 * heatOn) + ')'); gl.addColorStop(1, 'rgba(255,120,40,0)'); g.fillStyle = gl; g.fillRect(ox + w * 0.015, oy + h * 0.08, ow - w * 0.03, yb - oy - h * 0.1); }
+        g.strokeStyle = heatOn > 0.05 ? 'rgba(255,' + Math.round(lerp(90, 140, heatOn)) + ',40,' + (0.4 + 0.6 * heatOn) + ')' : TH.line(.35); g.lineWidth = 2; g.beginPath();
+        for (let i = 0; i <= 12; i++) { const x = ox + w * 0.025 + (i / 12) * (ow - w * 0.05), y = yb - h * 0.045 + (i % 2 ? -h * 0.015 : 0); i ? g.lineTo(x, y) : g.moveTo(x, y); }
+        g.stroke(); g.lineWidth = 1;
+        g.strokeStyle = TH.line(.5); g.beginPath(); g.moveTo(ox + w * 0.015, POS.heat[1]); g.lineTo(ox + ow - w * 0.015, POS.heat[1]); g.stroke();   /* wire shelf */
+        if (heatOn > 0.2) for (let i = 0; i < 5; i++) {   /* faint heat haze rising from the element */
+          const p0 = (S.t * 0.5 + i / 5) % 1, x0 = ox + w * 0.03 + (i / 4) * (ow - w * 0.06), y0 = yb - h * 0.07 - p0 * h * 0.3;
+          g.strokeStyle = 'rgba(255,150,80,' + (0.18 * heatOn * Math.sin(Math.PI * p0)) + ')'; g.beginPath();
+          for (let y = 0; y < h * 0.06; y += 3) { const x = x0 + Math.sin(y * 0.35 + S.t * 5 + i) * 2; y ? g.lineTo(x, y0 - y) : g.moveTo(x, y0); }
+          g.stroke();
+        }
+        g.strokeStyle = TH.line(.45); g.strokeRect(ox, oy, ow, yb - oy);
+        const dh = Math.max(15, h * 0.06); g.fillStyle = '#0d0618'; g.fillRect(ox + w * 0.03, oy + h * 0.012, ow - w * 0.06, dh);
+        g.fillStyle = '#7cf0b4'; g.font = '700 ' + Math.round(dh * 0.68) + 'px ui-monospace, monospace'; g.textAlign = 'center'; g.fillText(Math.round(ovenT) + ' °C', hx, oy + h * 0.012 + dh * 0.76);
+      } else {
+        const ty = h * 0.6, tr = cw * 0.95;
+        g.strokeStyle = LT ? '#5d5866' : '#8a8299'; g.lineWidth = 3; g.beginPath(); g.moveTo(hx - tr * 1.6, yb); g.lineTo(hx - tr, ty); g.moveTo(hx + tr * 1.6, yb); g.lineTo(hx + tr, ty); g.stroke();
+        g.lineWidth = 2; g.beginPath(); g.moveTo(hx - tr * 1.15, ty); g.lineTo(hx + tr * 1.15, ty); g.stroke();
+        // Bunsen burner
+        const by = h * 0.77, bwid = Math.max(6, cw * 0.32);
+        g.fillStyle = LT ? '#8f95a1' : '#6d7280'; g.fillRect(hx - bwid / 2, by, bwid, yb - by); g.fillRect(hx - bwid * 1.8, yb - h * 0.02, bwid * 3.6, h * 0.02);
+        if (heatOn > 0.02) {
+          const fl = (h * 0.14) * heatOn * (1 + 0.05 * Math.sin(S.t * 23)), fw = bwid * 0.9;
+          g.fillStyle = 'rgba(90,140,255,' + (0.45 * heatOn) + ')'; g.beginPath(); g.moveTo(hx - fw, by); g.quadraticCurveTo(hx - fw * 0.9, by - fl * 0.6, hx, by - fl); g.quadraticCurveTo(hx + fw * 0.9, by - fl * 0.6, hx + fw, by); g.fill();
+          g.fillStyle = 'rgba(170,210,255,' + (0.85 * heatOn) + ')'; g.beginPath(); g.moveTo(hx - fw * 0.5, by); g.quadraticCurveTo(hx - fw * 0.3, by - fl * 0.3, hx, by - fl * 0.45); g.quadraticCurveTo(hx + fw * 0.3, by - fl * 0.3, hx + fw * 0.5, by); g.fill();
+        }
+      }
+
+      // ---------- desiccator with silica gel
+      const dx = POS.des[0], dw = w * 0.13, rimY = h * 0.5, plY = POS.des[1];
+      g.fillStyle = TH.tint(.07); g.strokeStyle = TH.line(.5); g.lineWidth = 1.6;
+      g.beginPath(); g.moveTo(dx - dw / 2, rimY); g.lineTo(dx - dw * 0.4, plY); g.lineTo(dx - dw * 0.33, plY + h * 0.03); g.lineTo(dx - dw * 0.4, yb); g.lineTo(dx + dw * 0.4, yb); g.lineTo(dx + dw * 0.33, plY + h * 0.03); g.lineTo(dx + dw * 0.4, plY); g.lineTo(dx + dw / 2, rimY); g.fill(); g.stroke();
+      for (let i = 0; i < 16; i++) { g.fillStyle = i % 3 ? '#3f6fd8' : '#5b86e6'; g.beginPath(); g.arc(dx - dw * 0.32 + (i % 8) * dw * 0.09, yb - h * 0.025 - Math.floor(i / 8) * h * 0.03, Math.max(2, w * 0.005), 0, 6.283); g.fill(); }
+      g.strokeStyle = TH.line(.6); g.setLineDash([3, 3]); g.beginPath(); g.moveTo(dx - dw * 0.4, plY); g.lineTo(dx + dw * 0.4, plY); g.stroke(); g.setLineDash([]);
+      const lidX = dx + desOpen * dw * 0.55, lidY = rimY - desOpen * h * 0.04;
+      g.fillStyle = TH.tint(.1); g.strokeStyle = TH.line(.55); g.beginPath(); g.moveTo(lidX - dw * 0.54, lidY); g.quadraticCurveTo(lidX, lidY - h * 0.16, lidX + dw * 0.54, lidY); g.closePath(); g.fill(); g.stroke();
+      g.beginPath(); g.arc(lidX, lidY - h * 0.085, Math.max(3, w * 0.007), 0, 6.283); g.stroke(); g.lineWidth = 1;
+
+      // ---------- balance (reads only while the crucible sits on the pan)
+      const bx = POS.bal[0], onPan = !moving && pos === POS.bal;
+      g.fillStyle = TH.stand; g.fillRect(bx - w * 0.085, h * 0.8, w * 0.17, yb - h * 0.8); g.fillRect(bx - 3, POS.bal[1], 6, h * 0.8 - POS.bal[1]);
+      g.fillStyle = TH.metal; g.fillRect(bx - w * 0.05, POS.bal[1], w * 0.1, h * 0.008);
+      let shown = 0; if (onPan) shown = weighU >= 0 && q ? q.m + (1 - weighU) * Math.sin(S.t * 31) * 0.004 : st.lastM || 0;
+      g.fillStyle = '#0d0618'; g.fillRect(bx - w * 0.07, h * 0.815, w * 0.14, h * 0.07);
+      g.fillStyle = '#7cf0b4'; g.font = '700 ' + Math.min(Math.max(10, w * 0.02), (w * 0.14) / 6.3) + 'px ui-monospace, monospace'; g.textAlign = 'center'; g.fillText(shown.toFixed(4) + ' g', bx, h * 0.862);
+
+      // ---------- hot plate, beaker, dropper
+      g.fillStyle = LT ? '#8f8a9c' : '#3b2d55'; g.fillRect(BK.x - w * 0.055, BK.y + h * 0.008, w * 0.11, yb - BK.y - h * 0.008);
+      g.fillStyle = plate > 0.02 ? 'rgb(' + Math.round(lerp(LT ? 120 : 70, 255, plate)) + ',' + Math.round(lerp(LT ? 115 : 60, 90, plate)) + ',' + Math.round(lerp(LT ? 125 : 90, 40, plate)) + ')' : (LT ? '#77727f' : '#463a5e'); g.fillRect(BK.x - w * 0.05, BK.y, w * 0.1, h * 0.012);
+      // the beaker: tilts over the crucible / funnel while pouring
+      const tgt = ign ? [w * 0.9, h * 0.5] : [POS.filt[0], POS.filt[1] - ch];
+      const ang = tilt * 1.15, lipX = (BK.bw / 2) * Math.cos(ang) + BK.bh * Math.sin(ang), lipY = (BK.bw / 2) * Math.sin(ang) - BK.bh * Math.cos(ang);
+      const pv = [lerp(BK.x, tgt[0] - lipX - 3, tilt), lerp(BK.y, tgt[1] - h * 0.08 - lipY, tilt)];
+      const bpath = () => { g.beginPath(); g.moveTo(-BK.bw / 2, -BK.bh); g.lineTo(-BK.bw / 2, 0); g.lineTo(BK.bw / 2, 0); g.lineTo(BK.bw / 2, -BK.bh); };
+      g.save(); g.translate(pv[0], pv[1]); g.rotate(ang); bpath(); g.closePath(); g.save(); g.clip(); g.rotate(-ang);
+      const lv = 0.55 * (0.15 + 0.85 * left), surf = -BK.bh * lv * (1 - tilt * 0.55);
+      if (left > 0.01) { g.fillStyle = K.rgba(sol, 0.85); g.fillRect(-BK.bw * 1.5, surf, BK.bw * 3, BK.bh * 1.5); }
+      const np = Math.round(46 * cloud * (left > 0.01 ? Math.max(0.15, left) : 0)), psz = st.a === 'so4' ? 2 : st.a === 'cl' ? 3.6 : 2.8;
+      const rnd = (i, k) => { const v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return v - Math.floor(v); };
+      for (let i = 0; i < np; i++) {
+        const rx = rnd(i, 1) - 0.5, ry = rnd(i, 2), heap = (1 - Math.abs(rx) * 1.6) * rnd(i, 3);   /* settled solid piles up in the middle */
+        const drift = Math.sin(S.t * 1.3 + i) * 1.5 * (1 - settle);
+        const y0 = surf + 3 + ry * (-surf - 6), y1 = -2 - Math.max(0, heap) * BK.bh * 0.12, yy = lerp(y0, y1, settle);
+        g.fillStyle = K.rgba(d.col, 0.92); g.beginPath(); g.arc(rx * BK.bw * 0.85 + drift, Math.max(surf + psz, yy - psz / 2), psz * (0.7 + 0.5 * rnd(i, 4)), 0, 6.283); g.fill();
+        if (st.a !== 'ni') { g.strokeStyle = 'rgba(60,70,90,.35)'; g.lineWidth = 0.7; g.stroke(); g.lineWidth = 1; }   /* white solids need an edge to show in a pale solution */
+      }
+      g.restore(); g.strokeStyle = TH.line(.6); g.lineWidth = 1.8; bpath(); g.stroke(); g.lineWidth = 1; g.restore();
+      if (flow) {   // stream from the lip into the crucible / funnel
+        const lx = pv[0] + lipX, ly = pv[1] + lipY, wob = Math.sin(S.t * 30) * 0.7;
+        g.strokeStyle = K.rgba(sol, 0.9); g.lineWidth = 3; g.beginPath(); g.moveTo(lx, ly); g.quadraticCurveTo(lx + 4, ly + 6, tgt[0] + wob, tgt[1] + 2); g.stroke(); g.lineWidth = 1;
+      }
+      if (drops) {
+        const tx = BK.x, top = h * 0.12, tip = h * 0.38;
+        g.fillStyle = TH.tint(.12); g.fillRect(tx - 4, top, 8, tip - top - 8); g.strokeStyle = TH.line(.55); g.strokeRect(tx - 4, top, 8, tip - top - 8);
+        g.fillStyle = TH.metal; g.beginPath(); g.moveTo(tx - 4, tip - 8); g.lineTo(tx + 4, tip - 8); g.lineTo(tx + 1, tip); g.lineTo(tx - 1, tip); g.fill();
+        const ph = (S.t * 2.4) % 1, sy = BK.y - BK.bh * 0.55 * (0.15 + 0.85 * left);
+        g.fillStyle = 'rgba(215,235,250,.95)'; g.beginPath(); g.ellipse(tx, lerp(tip + 3, sy, ph * ph), 2.2, 3, 0, 0, 6.283); g.fill();
+        K.label(g, w, st.a === 'ni' ? 'DMG' : st.a === 'cl' ? 'AgNO₃' : 'BaCl₂', tx + 8, top + 12, Math.max(9, w * 0.014));
+      }
+
+      // ---------- filtration: suction flask + crucible adapter (Ni, Cl) or funnel with ashless paper (BaSO₄)
+      const fx = w * 0.9, nk = h * (ign ? 0.68 : 0.6), fwid = w * 0.085;
+      const flask = () => { g.beginPath(); g.moveTo(fx - fwid * 0.18, nk); g.lineTo(fx - fwid * 0.18, nk + h * 0.06); g.lineTo(fx - fwid / 2, yb); g.lineTo(fx + fwid / 2, yb); g.lineTo(fx + fwid * 0.18, nk + h * 0.06); g.lineTo(fx + fwid * 0.18, nk); };
+      g.save(); flask(); g.closePath(); g.clip(); if (filtrate > 0) { g.fillStyle = K.rgba(st.a === 'ni' ? '#cfe8c8' : '#e3eef5', 0.85); g.fillRect(fx - fwid, yb - (yb - nk) * 0.35 * filtrate, fwid * 2, yb); } g.restore();
+      g.strokeStyle = TH.line(.6); g.lineWidth = 1.6; flask(); g.stroke(); g.lineWidth = 1;
+      if (!ign) {
+        g.strokeStyle = TH.line(.55); g.lineWidth = 3; g.beginPath(); g.moveTo(fx + fwid * 0.18, nk + h * 0.03); g.lineTo(fx + fwid * 0.48, nk + h * 0.03); g.stroke(); g.lineWidth = 1;   /* side arm to the pump */
+        g.fillStyle = LT ? '#5a5560' : '#2a2230'; g.fillRect(fx - fwid * 0.26, POS.filt[1], fwid * 0.52, nk - POS.filt[1] + 2);   /* rubber adapter */
+        if (flow) for (let i = 0; i < 3; i++) { const p2 = (S.t * 1.5 + i / 3) % 1; g.fillStyle = K.rgba(sol, 0.8); g.beginPath(); g.arc(fx, nk + p2 * (yb - nk) * 0.6, 1.6, 0, 6.283); g.fill(); }
+      } else {
+        const ft = h * 0.5, fb = h * 0.6, frw = w * 0.05;
+        const fun = () => { g.beginPath(); g.moveTo(fx - frw, ft); g.lineTo(fx - 2.5, fb); g.lineTo(fx - 2.5, nk + h * 0.04); g.lineTo(fx + 2.5, nk + h * 0.04); g.lineTo(fx + 2.5, fb); g.lineTo(fx + frw, ft); };
+        g.fillStyle = TH.tint(.1); fun(); g.fill(); g.strokeStyle = TH.line(.6); g.lineWidth = 1.6; fun(); g.stroke(); g.lineWidth = 1;
+        if (st.stage < 2 && paperFly < 0 && !(q && q.kind === 'ppt' && T >= 6.9)) { g.fillStyle = 'rgba(240,236,226,.92)'; g.beginPath(); g.moveTo(fx - frw * 0.82, ft + 2); g.lineTo(fx, fb - 2); g.lineTo(fx + frw * 0.82, ft + 2); g.closePath(); g.fill(); g.strokeStyle = 'rgba(160,150,130,.8)'; g.stroke(); }
+        if (inPaper > 0) { g.fillStyle = K.rgba(d.col, 0.95); g.beginPath(); g.moveTo(fx - frw * 0.35 * inPaper, fb - 3 - (fb - ft) * 0.35 * inPaper); g.lineTo(fx, fb - 3); g.lineTo(fx + frw * 0.35 * inPaper, fb - 3 - (fb - ft) * 0.35 * inPaper); g.fill(); }
+        if (flow) for (let i = 0; i < 3; i++) { const p2 = (S.t * 1.5 + i / 3) % 1; g.fillStyle = K.rgba(sol, 0.8); g.beginPath(); g.arc(fx, fb + p2 * (yb - fb) * 0.7, 1.6, 0, 6.283); g.fill(); }
+        if (paperFly >= 0 && paperFly < 1) {   // the folded paper cone travels into the crucible
+          const pp = path([fx, ft + h * 0.04], [POS.filt[0], POS.filt[1] - ch * 0.6], paperFly);
+          g.fillStyle = '#ece8dc'; g.beginPath(); g.moveTo(pp[0] - cw * 0.35, pp[1] - ch * 0.4); g.lineTo(pp[0], pp[1] + ch * 0.3); g.lineTo(pp[0] + cw * 0.35, pp[1] - ch * 0.4); g.fill();
+          g.fillStyle = K.rgba(d.col, 1); g.fillRect(pp[0] - cw * 0.15, pp[1] - ch * 0.2, cw * 0.3, ch * 0.25);
+        }
+      }
+
+      // ---------- the crucible (drawn last, it travels between stations)
+      const [cx, cy] = pos;
+      const cpath = () => { g.beginPath(); g.moveTo(cx - cw / 2, cy - ch); g.lineTo(cx - cw * 0.32, cy); g.lineTo(cx + cw * 0.32, cy); g.lineTo(cx + cw / 2, cy - ch); g.closePath(); };
+      if (hot > 0.02) { const rg = g.createRadialGradient(cx, cy - ch / 2, 2, cx, cy - ch / 2, cw * 1.6); rg.addColorStop(0, 'rgba(255,120,40,' + (0.55 * hot) + ')'); rg.addColorStop(1, 'rgba(255,120,40,0)'); g.fillStyle = rg; g.fillRect(cx - cw * 1.7, cy - ch / 2 - cw * 1.7, cw * 3.4, cw * 3.4); }
+      g.fillStyle = ign ? '#efece4' : 'rgba(205,228,238,.6)'; cpath(); g.fill();
+      g.save(); cpath(); g.clip();
+      if (!ign) { g.fillStyle = 'rgba(150,150,140,.85)'; g.fillRect(cx - cw, cy - ch * 0.3, cw * 2, ch * 0.12); }   /* sintered-glass disc */
+      if (inCru > 0) {
+        const base = ign ? cy : cy - ch * 0.3, hh = ch * 0.34 * inCru;
+        g.fillStyle = K.rgba(ign && st.stage < 3 && q && q.char && smoke > 0.1 ? '#3a3530' : d.col, 1); g.fillRect(cx - cw, base - hh, cw * 2, hh);
+        g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(cx - cw, base - hh, cw * 2, Math.max(1.5, hh * 0.18));   /* shaded top so a white solid shows in a white crucible */
+        if (ign && st.stage < 2 && q && q.kind === 'ppt') { g.fillStyle = '#ece8dc'; g.fillRect(cx - cw, base - hh - 2, cw * 2, 2); }
+      }
+      if (hot > 0.02) { g.fillStyle = 'rgba(255,' + Math.round(lerp(150, 70, hot)) + ',30,' + (0.75 * hot) + ')'; g.fillRect(cx - cw, cy - ch - 2, cw * 2, ch + 4); }
+      g.restore();
+      g.strokeStyle = ign ? (LT ? '#9c9588' : '#cfc8b8') : TH.line(.7); g.lineWidth = 1.5; cpath(); g.stroke(); g.lineWidth = 1;
+      if (moving) { g.strokeStyle = LT ? '#6d7280' : '#aab0bc'; g.lineWidth = 2; g.beginPath(); g.moveTo(cx - cw * 0.45, cy - ch * 0.75); g.lineTo(cx + cw * 0.9, cy - ch * 2.6); g.lineTo(cx + cw * 0.45, cy - ch * 0.75); g.stroke(); g.lineWidth = 1; }
+      if (steam > 0.02) for (let i = 0; i < 3; i++) { const p3 = (S.t * 0.7 + i / 3) % 1; g.strokeStyle = (LT ? 'rgba(90,100,130,' : 'rgba(230,235,250,') + (0.55 * steam * (1 - p3)) + ')'; g.lineWidth = 1.5; g.beginPath(); for (let y = 0; y < h * 0.09; y += 3) { const x = cx - cw * 0.25 + i * cw * 0.25 + Math.sin(y * 0.3 + S.t * 4 + i * 2) * 2.5; y ? g.lineTo(x, cy - ch - p3 * h * 0.06 - y) : g.moveTo(x, cy - ch - p3 * h * 0.06); } g.stroke(); g.lineWidth = 1; }
+      if (smoke > 0.02) for (let i = 0; i < 6; i++) { const p4 = (S.t * 0.6 + i / 6) % 1; g.fillStyle = 'rgba(70,65,60,' + (0.45 * smoke * (1 - p4)) + ')'; g.beginPath(); g.arc(cx + Math.sin(i * 2.1 + S.t) * cw * 0.4, cy - ch - p4 * h * 0.16, 3 + p4 * 7, 0, 6.283); g.fill(); }
+
+      // ---------- station names
+      g.fillStyle = TH.text(.6); g.font = Math.max(9, w * 0.013) + 'px Hanken Grotesk, sans-serif'; g.textAlign = 'center';
+      g.fillText(ign ? 'burner' : 'oven', hx, h * 0.965); g.fillText('desiccator', dx, h * 0.965); g.fillText('balance', bx, h * 0.965); g.fillText('hot plate', BK.x, h * 0.965); g.fillText(ign ? 'funnel' : 'suction flask', fx, h * 0.965);
       K.label(g, w, d.name, 12, 20);
     },
   });
