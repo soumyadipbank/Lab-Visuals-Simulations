@@ -119,7 +119,9 @@
 .readout-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin: 12px 0; }
 .big-read { background: var(--panel-2); border: 1px solid var(--line-soft); border-radius: 14px; padding: 10px 14px; }
 .big-read span { display: block; color: var(--faint); font-size: .7rem; letter-spacing: .12em; text-transform: uppercase; }
-.big-read b { font: 400 1.7rem/1.2 var(--serif); }
+.big-read { min-width: 0; }
+.big-read b { display: block; font: 400 1.7rem/1.2 var(--serif); overflow-wrap: anywhere; hyphens: auto; }
+@media (max-width: 560px) { .big-read b { font-size: 1.35rem; } }
 .callout { padding: 12px 14px; border-radius: 12px; font-size: .92rem; margin: 10px 0; background: rgba(149, 101, 255, .14); border: 1px solid var(--line); color: #e8dcfa; }
 .callout.ok { background: var(--ok-soft); border-color: transparent; color: var(--ok); }
 .callout.bad { background: var(--bad-soft); border-color: transparent; color: var(--bad); }
