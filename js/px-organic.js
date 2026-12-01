@@ -155,51 +155,337 @@
   });
 
   // ================================================================ separation of a binary mixture
+  // Acid–base extraction in a separating funnel. The bench shows the molecules of the two compounds (A, B) as coloured dots:
+  // a compound that reacts with the aqueous reagent becomes an ion (ringed dot) and moves from the ether (upper) layer into the
+  // water (lower) layer. Every action plays on the bench first; the result appears when the animation ends.
   const SEP = {
-    benzoic: { name: 'benzoic acid', kind: 'acid', mp: 122 }, naphthol: { name: 'β-naphthol', kind: 'phenol', mp: 123 }, toluidine: { name: 'p-toluidine', kind: 'base', mp: 44 }, naphthalene: { name: 'naphthalene', kind: 'neutral', mp: 80 },
+    benzoic: { name: 'benzoic acid', kind: 'acid', mp: 122, f: 'C₆H₅COOH', salt: 'C₆H₅COO⁻Na⁺' },
+    naphthol: { name: 'β-naphthol', kind: 'phenol', mp: 123, f: 'C₁₀H₇OH', salt: 'C₁₀H₇O⁻Na⁺' },
+    toluidine: { name: 'p-toluidine', kind: 'base', mp: 44, f: 'CH₃C₆H₄NH₂', salt: 'CH₃C₆H₄NH₃⁺Cl⁻' },
+    naphthalene: { name: 'naphthalene', kind: 'neutral', mp: 80, f: 'C₁₀H₈' },
   };
   const MIXES = [['benzoic', 'naphthalene'], ['naphthol', 'naphthalene'], ['toluidine', 'naphthalene'], ['benzoic', 'naphthol']];
   const extracts = { nahco3: ['acid'], naoh: ['acid', 'phenol'], hcl: ['base'] };
   const RNAME = { nahco3: '5 % NaHCO₃', naoh: '5 % NaOH', hcl: '5 % HCl' };
+  const BACK = { nahco3: 'HCl', naoh: 'HCl', hcl: 'NaOH' };          // what turns the salt back into the free compound
+  const GEN = { acid: ['RCOOH', 'RCOO⁻Na⁺'], phenol: ['ArOH', 'ArO⁻Na⁺'], base: ['ArNH₂', 'ArNH₃⁺Cl⁻'] };
+  const DOT = ['#ff9a3c', '#3fb6f0'];
+  const EQ = (x) => '<span style="font-family:Cambria Math,STIX Two Math,Georgia,serif">' + esc(x) + '</span>';                                  // compound A, compound B
+  const eqEx = (k, r, gen) => { const d = SEP[k], f = gen ? GEN[d.kind][0] : d.f, s = gen ? GEN[d.kind][1] : d.salt; return r === 'nahco3' ? f + ' + NaHCO₃ → ' + s + ' + H₂O + CO₂↑' : r === 'naoh' ? f + ' + NaOH → ' + s + ' + H₂O' : f + ' + HCl → ' + s; };
+  const eqBack = (k, r, gen) => { const d = SEP[k], f = gen ? GEN[d.kind][0] : d.f, s = gen ? GEN[d.kind][1] : d.salt; return r === 'hcl' ? s + ' + NaOH → ' + f + '↓ + NaCl + H₂O' : s + ' + HCl → ' + f + '↓ + NaCl'; };
+  const whyNot = (k, r) => { const kd = SEP[k].kind; return kd === 'neutral' ? 'it has no acidic or basic group' : kd === 'phenol' && r === 'nahco3' ? 'a phenol (pK_a ≈ 9.5) is too weak an acid to protonate HCO₃⁻ (pK_a of H₂CO₃ = 6.4)' : kd === 'base' ? 'an amine does not react with a base' : 'an acid does not react with HCl'; };
+  // which reagent separates the pair, and which compound it takes
+  const bestOf = (a, b) => { const ka = SEP[a].kind, kb = SEP[b].kind; if (ka === 'base' || kb === 'base') return ['hcl', ka === 'base' ? a : b]; if (ka === 'acid') return ['nahco3', a]; if (kb === 'acid') return ['nahco3', b]; return ['naoh', ka === 'phenol' ? a : b]; };
+
+  // ---- separating funnel geometry, in units of the funnel radius R, origin at the widest part (the pivot)
+  const hwF = (y) => (y < -1.7 ? 0.18 : y < -0.6 ? 0.18 + 0.82 * Math.sin((Math.PI / 2) * (y + 1.7) / 1.1) : 1 - (0.88 * (y + 0.6)) / 2.2);
+  const LOC = (() => { const r = [], l = []; for (let y = -2.3; y <= 1.6001; y += 0.05) { const yy = Math.min(y, 1.6); r.push([hwF(yy), yy]); l.unshift([-hwF(yy), yy]); } return r.concat(l); })();
+  const OUTL = (() => { const r = LOC.slice(0, LOC.length / 2); return r.concat([[0.07, 1.6], [0.07, 3.0], [-0.07, 3.0], [-0.07, 1.6]]).concat(LOC.slice(LOC.length / 2)); })();
+  const xf = (p, cx, cy, R, th) => { const c = Math.cos(th), s = Math.sin(th); return [cx + (p[0] * c - p[1] * s) * R, cy + (p[0] * s + p[1] * c) * R]; };
+  const areaBelow = (P, L) => {   // area of the part of polygon P below the line y = L (canvas y grows downward)
+    const o = [];
+    for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length], ia = a[1] >= L, ib = b[1] >= L; if (ia) o.push(a); if (ia !== ib) { const t = (L - a[1]) / (b[1] - a[1]); o.push([a[0] + t * (b[0] - a[0]), L]); } }
+    let s = 0; for (let i = 0; i < o.length; i++) { const a = o[i], b = o[(i + 1) % o.length]; s += a[0] * b[1] - b[0] * a[1]; } return Math.abs(s) / 2;
+  };
+  const levelFor = (P, A, lo, hi) => { if (A <= 0) return hi; for (let i = 0; i < 28; i++) { const m = (lo + hi) / 2; if (areaBelow(P, m) > A) lo = m; else hi = m; } return (lo + hi) / 2; };
+  const spanAt = (P, y) => { let mn = Infinity, mx = -Infinity; for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length]; if ((a[1] - y) * (b[1] - y) <= 0 && a[1] !== b[1]) { const x = a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0]); mn = Math.min(mn, x); mx = Math.max(mx, x); } } return mn < mx ? [mn, mx] : null; };
+  const VE = 30, VA = 15, ML = areaBelow(LOC, -0.75) / (VE + VA);   // funnel area per mL (R = 1): 30 mL ether + 15 mL water fill to y = −0.75 R
+  const hr = (i) => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+  const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t));
+  const ph = (q, a, b) => Math.max(0, Math.min(1, (q - a) / (b - a)));
+  const mix = (c1, c2, f) => { const a = C.hex2rgb(c1), b = C.hex2rgb(c2); return 'rgb(' + a.map((v, i) => Math.round(v + (b[i] - v) * f)).join(',') + ')'; };
+  const COL = { eth: '#f2e9cf', aq: '#bfe0f5' };
+  const mol = (g, x, y, r, col, ion) => { g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, 6.283); g.fill(); if (ion) { g.strokeStyle = TH.pick('rgba(255,255,255,.95)', 'rgba(30,20,52,.85)'); g.lineWidth = 1.3; g.beginPath(); g.arc(x, y, r + 2.2, 0, 6.283); g.stroke(); g.lineWidth = 1; } };
+  const crystal = (g, x, y, s, a, rot) => { g.save(); g.translate(x, y); g.rotate(rot); g.fillStyle = 'rgba(250,250,252,' + a + ')'; g.strokeStyle = 'rgba(150,150,170,' + a * 0.8 + ')'; g.beginPath(); g.moveTo(-s, 0); g.lineTo(0, -s * 0.45); g.lineTo(s, 0); g.lineTo(0, s * 0.45); g.closePath(); g.fill(); g.stroke(); g.restore(); };
+  const glass = (g, cx, base, bw, bh, frac, col, a) => {   // open beaker; returns the liquid box
+    const x = cx - bw / 2, top = base - bh, ly = base - bh * Math.max(0, frac);
+    g.fillStyle = TH.tint(0.05); g.fillRect(x, top, bw, bh);
+    if (frac > 0.002) { g.fillStyle = K.rgba(col, a == null ? 0.8 : a); g.fillRect(x + 1.5, ly, bw - 3, base - ly - 1.5); g.strokeStyle = TH.hi(0.5); g.beginPath(); g.moveTo(x + 2, ly); g.lineTo(x + bw - 2, ly); g.stroke(); }
+    g.strokeStyle = TH.line(0.6); g.lineWidth = 2; g.beginPath(); g.moveTo(x - 4, top - 2); g.lineTo(x, top + 3); g.lineTo(x, base); g.lineTo(x + bw, base); g.lineTo(x + bw, top); g.stroke(); g.lineWidth = 1;
+    g.strokeStyle = TH.hi(0.16); g.beginPath(); g.moveTo(x + bw * 0.16, top + bh * 0.18); g.lineTo(x + bw * 0.16, base - bh * 0.1); g.stroke();
+    return { x1: x + 3, x2: x + bw - 3, y1: ly, y2: base - 3 };
+  };
+  const stream = (g, x1, y1, x2, y2, col, wd, t) => {
+    g.strokeStyle = K.rgba(col, 0.85); g.lineWidth = wd; g.lineCap = 'round'; g.beginPath(); g.moveTo(x1, y1); g.quadraticCurveTo(x2, y1 + (y2 - y1) * 0.2, x2, y2); g.stroke();
+    g.strokeStyle = TH.hi(0.5); g.lineWidth = Math.max(1, wd * 0.35); g.setLineDash([4, 7]); g.lineDashOffset = -t * 60; g.stroke(); g.setLineDash([]); g.lineWidth = 1; g.lineCap = 'butt';
+  };
+  const T_EX = { pour: [0, 0.9], lift: [0.9, 1.3], inv: [1.3, 1.9], sh1: [1.9, 3.0], vent: [3.0, 3.6], sh2: [3.6, 4.2], back: [4.2, 4.8], settle: [4.8, 5.8], run: [5.8, 7.2], slide: [7.2, 7.8] };
+  const T_RC = { move: [0, 0.6], add: [0.6, 2.2], ppt: [1.2, 2.6], settle: [2.6, 3.2], filt: [3.2, 4.0], back: [4.0, 4.6] };
+  const T_EV = { lift: [0, 0.4], tilt: [0.4, 1.1], pour: [1.1, 2.6], back: [2.6, 3.3], evap: [3.3, 5.3], coll: [5.3, 6.0] };
+
   PX.add({
-    id: 'separation', area: 'Organic chemistry', title: 'Separation of a binary mixture', short: 'Acid–base extraction, recovery, purity by m.p.', aspect: 0.5,
-    steps: ['1.00 g of the mixture is dissolved in 30 mL diethyl ether in a separating funnel.', 'Shake with an aqueous reagent and run off the lower aqueous layer. A carboxylic acid (pK_a ≈ 4) is turned into its water-soluble salt by NaHCO₃ or NaOH; a phenol (pK_a ≈ 10) only by NaOH; an amine (pK_aH ≈ 5) by HCl. Neutral compounds stay in the ether.', 'Recover each compound: acidify the NaHCO₃/NaOH extract (or basify the HCl extract) so the free compound precipitates; filter and dry. Evaporate the ether for the neutral compound.', 'Check purity by melting point. Choose the reagent so that each extract contains only one compound.'],
+    id: 'separation', area: 'Organic chemistry', title: 'Separation of a binary mixture', short: 'Acid–base extraction, recovery, purity by m.p.', aspect: 0.62,
+    steps: ['1.00 g of the mixture (compounds A + B) is dissolved in 30 mL of diethyl ether in a separating funnel, stopcock closed.',
+      'Add 15 mL of an aqueous reagent, stopper the funnel, invert it and shake, opening the tap now and then to vent the pressure (ether vapour, and CO₂ when NaHCO₃ meets an acid). Put it back on the ring, let the layers separate, remove the stopper and run off the lower layer. Ether (ρ 0.71 g/mL) floats on water, so the aqueous layer is always at the bottom.',
+      'A carboxylic acid (pK_a ≈ 4) becomes its water-soluble sodium salt with NaHCO₃ or NaOH; a phenol (pK_a ≈ 10) only with NaOH; an amine (pK_aH ≈ 5) becomes its ammonium salt with HCl. A neutral compound stays in the ether.',
+      'Recover each compound: acidify a NaHCO₃ or NaOH extract with HCl (basify an HCl extract with NaOH) until the free compound precipitates; cool in ice, filter and dry. Pour the ether layer out through the top of the funnel, dry it over anhydrous Na₂SO₄ and evaporate it on a warm water bath (no flames) for the compound left in it.',
+      'Check purity by melting point. Choose the reagent so that each extract contains only one compound.'],
     custom(api, S) {
       const st = (S.sp = {});
-      const setup = () => { const m = pick(MIXES); st.a = m[0]; st.b = m[1]; st.fa = Number((0.35 + Math.random() * 0.3).toFixed(2)); st.ether = { [st.a]: st.fa, [st.b]: 1 - st.fa }; st.ext = []; st.out = []; render(); api.msg(''); api.answer(null); };
-      const render = () => {
-        api.$('actions').innerHTML = Object.keys(RNAME).map((r) => btn('x_' + r, 'Shake with ' + RNAME[r] + ', run off'), false).join('') + st.ext.map((e, i) => btn('r_' + i, 'Recover from extract ' + (i + 1) + ' (' + (e.r === 'hcl' ? 'add NaOH' : 'add HCl') + ')', false, e.done ? ' disabled' : '')).join('') + btn('evap', 'Evaporate the ether layer', false, st.evap ? ' disabled' : '') + btn('reset', 'New mixture');
-        api.table('Products', [{ k: 'src', label: 'From' }, { k: 'm', label: 'mass / g', dp: 3 }, { k: 'mp', label: 'melting point' }], st.out);
-        api.readouts([['Mixture', '1.00 g, two components'], ['Ether layer', Object.keys(st.ether).filter((k) => st.ether[k] > 0.005).length + ' compound(s) left']]);
+      const setup = () => {
+        const m = pick(MIXES); st.a = m[0]; st.b = m[1]; st.fa = Number((0.35 + Math.random() * 0.3).toFixed(2));
+        st.init = { [st.a]: st.fa, [st.b]: 1 - st.fa }; st.ether = { ...st.init }; st.ext = []; st.out = []; st.evap = false; st.seq = null; st.answered = false;
+        st.n = {}; [st.a, st.b].forEach((k) => (st.n[k] = Math.max(3, Math.round(st.init[k] * 22))));
+        st.pt = {}; [st.a, st.b].forEach((k, ci) => (st.pt[k] = Array.from({ length: st.n[k] }, (_, j) => ({ u: hr(ci * 301 + j * 7 + 1), v: hr(ci * 301 + j * 7 + 2), ph: hr(ci * 301 + j * 7 + 3) * 6.283, col: DOT[ci] }))));
+        render(); api.msg(''); api.answer(null);
       };
-      const mpOf = (parts) => { const ks = Object.keys(parts).filter((k) => parts[k] > 0.002), tot = ks.reduce((a, k) => a + parts[k], 0); if (ks.length === 1) return SEP[ks[0]].mp - 1 + '–' + SEP[ks[0]].mp + ' °C (sharp)'; const main = ks.reduce((a, k) => (parts[k] > parts[a] ? k : a)), imp = 1 - parts[main] / tot; return (SEP[main].mp - 3 - imp * 40).toFixed(0) + '–' + (SEP[main].mp - 1 - imp * 15).toFixed(0) + ' °C (low, broad: impure)'; };
+      st.tag = (k) => (k === st.a ? 'A' : 'B');
+      st.cnt = (k, mass) => Math.round(st.n[k] * mass / st.init[k]);
+      const render = () => {
+        const busy = !!st.seq, off = (c) => (busy || c ? ' disabled' : '');
+        api.$('actions').innerHTML = Object.keys(RNAME).map((r) => btn('x_' + r, 'Shake with ' + RNAME[r] + ', run off', false, off(st.evap))).join('') +
+          st.ext.map((e, i) => btn('r_' + i, (e.r === 'hcl' ? 'Basify' : 'Acidify') + ' extract ' + (i + 1) + ' (add ' + BACK[e.r] + ')', false, off(e.done))).join('') +
+          btn('evap', 'Dry and evaporate the ether layer', false, off(st.evap)) + btn('reset', 'New mixture');
+        api.table('Products', [{ k: 'p', label: 'Product' }, { k: 'src', label: 'From' }, { k: 'm', label: 'mass / g', dp: 3 }, { k: 'mp', label: 'melting point' }], st.out);
+        const left = Object.keys(st.ether).filter((k) => st.ether[k] > 0.005).map(st.tag);
+        api.readouts([['Mixture', '1.00 g of A + B'], ['Ether layer', st.evap ? 'evaporated' : left.length ? left.join(' + ') + ' left' : 'no compound left']]);
+      };
+      st.render = render;
+      const mpOf = (parts) => {
+        const all = Object.keys(parts).reduce((a, k) => a + parts[k], 0), ks = Object.keys(parts).filter((k) => parts[k] > 0.002 && parts[k] > 0.02 * all), tot = ks.reduce((a, k) => a + parts[k], 0); if (!ks.length) return '–';   /* under 2 % of an impurity hardly changes the m.p. */
+        if (ks.length === 1) return SEP[ks[0]].mp - 1 + '–' + SEP[ks[0]].mp + ' °C (sharp)';
+        const main = ks.reduce((a, k) => (parts[k] > parts[a] ? k : a)), imp = 1 - parts[main] / tot;
+        return (SEP[main].mp - 3 - imp * 40).toFixed(0) + '–' + (SEP[main].mp - 1 - imp * 15).toFixed(0) + ' °C (low, broad: impure)';
+      };
+      const checkDone = () => {
+        if (st.answered || st.out.filter((o) => o.m > 0.01).length < 2) return; st.answered = true;
+        const A = SEP[st.a], B = SEP[st.b], best = bestOf(st.a, st.b), kx = best[1], ko = kx === st.a ? st.b : st.a;
+        api.answer([{ id: 'p', label: 'Percentage of A (' + A.name + ') in the mixture, from your recovered masses', unit: '% w/w', truth: st.fa * 100, dp: 0, abs: true, tol: 6 }], () => [
+          `The mixture was A = ${A.name} (${A.kind}) + B = ${B.name} (${B.kind}).`,
+          `Best reagent: ${RNAME[best[0]]}. ` + (best[0] === 'nahco3' && (A.kind === 'phenol' || B.kind === 'phenol') ? 'NaHCO₃ takes only the carboxylic acid; NaOH would take the phenol as well.' : best[0] === 'naoh' ? 'A phenol is too weak an acid to react with NaHCO₃, so NaOH is needed.' : best[0] === 'hcl' ? 'Only the amine is basic enough to be protonated by dilute HCl.' : 'NaHCO₃ (or NaOH) takes the carboxylic acid; the neutral compound stays in the ether.'),
+          `Extraction: ${eqEx(kx, best[0])}`, `Recovery: ${eqBack(kx, best[0])}`, `${SEP[ko].name} does not react and is recovered by evaporating the ether.`,
+          `% A = mass of A / total mass recovered × 100 (some of each compound is always lost; dividing by the total recovered corrects for this).`]);
+      };
+      const start = (kind, dur, o, end) => { st.seq = { kind, t0: S.t, dur, end, ...o }; render(); };
+      st.finish = () => { const q = st.seq; st.seq = null; q.end(); render(); checkDone(); };
       api.$('actions').onclick = (ev) => {
         const b = ev.target.closest('[data-a]'); if (!b || b.disabled) return; const a = b.dataset.a;
-        if (a === 'reset') { st.evap = false; setup(); return; }
+        if (a === 'reset') { setup(); return; }
+        if (st.seq) return;
         if (a.startsWith('x_')) {
-          const r = a.slice(2), took = {}; let any = false;
-          Object.keys(st.ether).forEach((k) => { if (extracts[r].includes(SEP[k].kind) && st.ether[k] > 0) { const x = st.ether[k] * 0.93; took[k] = x; st.ether[k] -= x; any = true; } });
-          st.ext.push({ r, parts: took, done: false }); S.anim = { t: 0, dur: 1.6, kind: 'shake' };
-          api.msg('Extract ' + st.ext.length + ' (' + RNAME[r] + ') collected. ' + (any ? 'Something has passed into the aqueous layer.' : 'Nothing in the ether layer reacts with ' + RNAME[r] + ', so the extract contains no organic compound.'), any ? '' : 'warn');
+          const r = a.slice(2), took = {}, cnt = {}, before = {};
+          Object.keys(st.ether).forEach((k) => { before[k] = st.cnt(k, st.ether[k]); if (extracts[r].includes(SEP[k].kind) && st.ether[k] > 0) took[k] = st.ether[k] * 0.93; });
+          const after = {}; Object.keys(st.ether).forEach((k) => { after[k] = st.cnt(k, st.ether[k] - (took[k] || 0)); cnt[k] = before[k] - after[k]; });
+          const acidIn = Object.keys(took).some((k) => SEP[k].kind === 'acid');
+          api.msg('Shaking with ' + RNAME[r] + '…');
+          start('ex', T_EX.slide[1], { r, before, after, cnt, gas: r === 'nahco3' && acidIn }, () => {
+            Object.keys(took).forEach((k) => (st.ether[k] -= took[k]));
+            st.ext.push({ r, parts: took, cnt, done: false });
+            const n = st.ext.length, ks = Object.keys(took), stay = Object.keys(st.ether).filter((k) => st.ether[k] > 0.005 && !ks.includes(k));
+            api.msg('<b>Extract ' + n + '</b> (' + RNAME[r] + ') collected. ' + (ks.length ? (r === 'nahco3' && acidIn ? 'CO₂ was given off on shaking (vented). ' : '') + ks.map((k) => st.tag(k) + ' reacted and passed into the water: ' + EQ(eqEx(k, r, true))).join('<br>') : 'Nothing in the ether layer reacted with ' + RNAME[r] + ', so this extract holds no organic compound.') +
+              (stay.length ? '<br>' + stay.map((k) => st.tag(k) + ' stayed in the ether: ' + whyNot(k, r) + '.').join(' ') : ''), ks.length ? '' : 'warn');
+          });
+          return;
         }
-        if (a.startsWith('r_')) { const e = st.ext[+a.slice(2)], tot = Object.values(e.parts).reduce((x, y) => x + y, 0); e.done = true; if (tot < 0.005) { api.msg('Nothing precipitates: this extract contained no organic compound.', 'warn'); } else { const m = tot * (0.9 + Math.random() * 0.05); st.out.push({ src: 'extract ' + (+a.slice(2) + 1) + ' (' + RNAME[e.r] + ')', m, mp: mpOf(e.parts), parts: e.parts }); api.msg('A solid precipitated, was filtered and dried.'); } }
-        if (a === 'evap') { st.evap = true; const tot = Object.values(st.ether).reduce((x, y) => x + y, 0); st.out.push({ src: 'ether layer (neutral)', m: tot * 0.94, mp: mpOf(st.ether), parts: { ...st.ether } }); api.msg('The ether was evaporated (no flames nearby: ether is extremely flammable).'); }
-        render();
-        if (st.out.length >= 2) {
-          const ka = SEP[st.a].name;
-          api.answer([{ id: 'p', label: 'Percentage of ' + ka + ' in the mixture (from your recovered masses)', unit: '% w/w', truth: st.fa * 100, dp: 0, abs: true, tol: 6 }], () => [`The mixture was ${SEP[st.a].name} (${SEP[st.a].kind}) + ${SEP[st.b].name} (${SEP[st.b].kind}).`, `Correct choice: ${SEP[st.a].kind === 'acid' && SEP[st.b].kind === 'phenol' ? 'NaHCO₃ (takes only the carboxylic acid; NaOH would take both)' : SEP[st.a].kind === 'base' ? 'HCl (takes the amine)' : SEP[st.a].kind === 'phenol' ? 'NaOH (a phenol is too weak an acid for NaHCO₃)' : 'NaHCO₃ or NaOH'}.`, `% = mass of ${ka} / total mass recovered × 100 (some is always lost; using the sum of recovered masses corrects for this).`]);
+        if (a.startsWith('r_')) {
+          const i = +a.slice(2), e = st.ext[i], tot = Object.values(e.parts).reduce((x, y) => x + y, 0), m = tot * (0.9 + Math.random() * 0.05);
+          api.msg((e.r === 'hcl' ? 'Adding NaOH to' : 'Adding HCl to') + ' extract ' + (i + 1) + '…');
+          start('rc', T_RC.back[1], { i, e, m, slot: st.out.length }, () => {
+            e.done = true;
+            if (tot < 0.005) { api.msg('Nothing precipitated: extract ' + (i + 1) + ' held no organic compound. ' + (e.r === 'nahco3' ? 'The fizzing was only the excess NaHCO₃: ' + EQ('NaHCO₃ + HCl → NaCl + H₂O + CO₂↑') + '' : 'Only neutralisation happened: ' + EQ('NaOH + HCl → NaCl + H₂O') + ''), 'warn'); return; }
+            st.out.push({ p: 'P' + (st.out.length + 1), src: 'extract ' + (i + 1) + ' (' + RNAME[e.r] + ')', m, mp: mpOf(e.parts), parts: e.parts });
+            api.msg('A white solid precipitated; it was cooled in ice, filtered and dried. ' + Object.keys(e.parts).map((k) => EQ(eqBack(k, e.r, true))).join('<br>') + (e.r === 'nahco3' ? '<br>The fizzing is the excess NaHCO₃: ' + EQ('NaHCO₃ + HCl → NaCl + H₂O + CO₂↑') + '' : ''));
+          });
+          return;
+        }
+        if (a === 'evap') {
+          const tot = Object.values(st.ether).reduce((x, y) => x + y, 0), parts = { ...st.ether }, cnt = {}; Object.keys(parts).forEach((k) => (cnt[k] = st.cnt(k, parts[k])));
+          api.msg('Pouring out the ether layer and evaporating it…');
+          start('ev', T_EV.coll[1], { cnt, m: tot * 0.94, slot: st.out.length, has: tot > 0.005 }, () => {
+            st.evap = true; Object.keys(st.ether).forEach((k) => (st.ether[k] = 0));
+            if (tot < 0.005) { api.msg('The ether evaporated and left nothing: every compound had already been extracted.', 'warn'); return; }
+            st.out.push({ p: 'P' + (st.out.length + 1), src: 'ether layer', m: tot * 0.94, mp: mpOf(parts), parts });
+            api.msg('The ether was dried and evaporated on a warm water bath (no flames: ether is extremely flammable). ' + (() => { const all = Object.values(parts).reduce((a, x) => a + x, 0), ks = Object.keys(parts).filter((k) => parts[k] > 0.005 && parts[k] > 0.02 * all), main = ks.reduce((a, k) => (parts[k] > parts[a] ? k : a), ks[0]), minor = ks.filter((k) => k !== main); return !minor.length ? 'The residue is the compound that did not react.' : minor.every((k) => parts[k] < 0.15 * parts[main]) ? 'A little of ' + minor.map(st.tag).join(', ') + ' was still in the ether (one shake removes only about 93 %), so the residue is slightly impure. Two or three extractions with the right reagent give a purer product.' : 'Both compounds were still in the ether, so the residue is a mixture: the reagent you used did not take either of them out completely.'; })());
+          });
         }
       };
       setup();
     },
     draw(g, w, h, s, c, S) {
-      const st = S.sp; if (!st) return; const an = S.anim && S.anim.kind === 'shake' ? S.anim : null, wob = an ? Math.sin(an.t * 30) * 6 * (1 - an.t / an.dur) : 0, x = w * 0.42 + wob, top = h * 0.08;
-      g.save(); g.translate(x, 0);
-      g.beginPath(); g.moveTo(-10, top); g.lineTo(-10, top + 18); g.quadraticCurveTo(-w * 0.11, h * 0.32, -w * 0.07, h * 0.62); g.lineTo(-5, h * 0.78); g.lineTo(5, h * 0.78); g.lineTo(w * 0.07, h * 0.62); g.quadraticCurveTo(w * 0.11, h * 0.32, 10, top + 18); g.lineTo(10, top); g.closePath();
-      g.save(); g.clip(); g.fillStyle = K.rgba('#f4eedd', 0.8); g.fillRect(-w, h * 0.28, 2 * w, h * 0.22); g.fillStyle = K.rgba('#cfe6f5', 0.85); g.fillRect(-w, h * 0.5, 2 * w, h); g.restore();
-      g.strokeStyle = TH.line(.6); g.lineWidth = 2; g.stroke(); g.lineWidth = 1; g.fillStyle = TH.metal; g.fillRect(-3, h * 0.78, 6, h * 0.12); g.restore();
-      K.label(g, w, 'ether layer (top, ρ 0.71)', x + w * 0.12, h * 0.4); K.label(g, w, 'aqueous layer (bottom)', x + w * 0.12, h * 0.6);
-      st.ext.forEach((e, i) => { K.beaker(g, w * 0.66 + i * w * 0.07, h * 0.95, w * 0.05, h * 0.18, '#cfe6f5', 0.6); K.label(g, w, String(i + 1), w * 0.685 + i * w * 0.07, h * 0.74, null, 'center'); });
+      const st = S.sp; if (!st || !st.n) return;
+      const q = st.seq, qt = q ? S.t - q.t0 : 0;
+      if (q && qt >= q.dur) { st.finish(); return; }
+      const t = S.t, fs = Math.max(10, w * 0.015), R = Math.min(0.072 * w, 0.125 * h), X0 = w * 0.575;
+      const px0 = w * 0.3, py0 = h * 0.04 + 2.65 * R, baseY = h * 0.975, rodX = px0 - 2.05 * R, ringY = py0 + 0.2 * R;
+      const recv = { cx: px0, base: baseY, bw: 1.7 * R, bh: 1.4 * R };
+      const nSlots = Math.max(4, st.ext.length + (q && q.kind === 'ex' ? 1 : 0)), slotW = (w * 0.985 - X0) / nSlots, shelfY = h * 0.45;
+      const slot = (i) => ({ cx: X0 + (i + 0.5) * slotW, base: shelfY, bw: Math.min(slotW * 0.72, w * 0.07), bh: h * 0.17 });
+      const work = { cx: w * 0.665, base: baseY, bw: Math.min(w * 0.13, 2.2 * R), bh: h * 0.27 };
+      const prodN = Math.max(3, st.out.length + 1), prodY = (i) => h * 0.64 + i * Math.min(h * 0.14, (h * 0.33) / (prodN - 1)), prodX = w * 0.885;
+      const tagCol = (k) => (k === st.a ? DOT[0] : DOT[1]);
+      const lab = (txt, x, y, size, align, a) => { g.fillStyle = TH.text(a || 0.85); g.font = (size || fs) + 'px Hanken Grotesk, sans-serif'; g.textAlign = align || 'left'; g.fillText(txt, x, y); };
+
+      // ---------------- funnel state for this frame
+      let th = 0, lift = 0, dx = 0, stopper = true, tap = 0, Vaq = 0, Veth = st.evap ? 0 : VE, mixF = 0, ionF = 0, runF = 0, cap = '';
+      if (q && q.kind === 'ex') {
+        const P = (k) => ph(qt, T_EX[k][0], T_EX[k][1]), sh = qt >= T_EX.sh1[0] && qt < T_EX.back[0] && !(qt >= T_EX.vent[0] && qt < T_EX.vent[1]);
+        Vaq = VA * ease(P('pour')) * (1 - P('run')); stopper = qt >= T_EX.lift[0] && qt < T_EX.run[0];
+        lift = ease(P('lift')) * (1 - ease(P('back'))); th = -2.4 * ease(P('inv')) * (1 - ease(P('back')));
+        if (sh) { th += 0.16 * Math.sin(qt * 19); dx = 4 * Math.sin(qt * 19 + 1); }
+        mixF = Math.min(1, P('sh1') * 3) * (1 - ease(P('settle'))); ionF = 0.6 * P('sh1') + 0.4 * P('sh2');
+        const v = P('vent'); tap = qt >= T_EX.run[0] ? (P('run') < 0.97 ? 1 : 0) : v > 0.15 && v < 0.85 ? 1 : 0; runF = P('run');
+        cap = qt < T_EX.pour[1] ? 'Adding 15 mL of ' + RNAME[q.r] + ' (the denser aqueous layer goes to the bottom)' : qt < T_EX.inv[1] ? 'Stopper in; lift the funnel off the ring and invert it' : qt < T_EX.vent[0] || (qt >= T_EX.sh2[0] && qt < T_EX.back[0]) ? 'Shaking: the two layers are mixed, so the reagent can reach every molecule' : qt < T_EX.vent[1] ? 'Venting through the tap (stem pointing up, away from people)' + (q.gas ? ': CO₂ is being given off' : '') : qt < T_EX.settle[1] ? 'Back on the ring; the layers separate (ether, ρ 0.71, on top)' : qt < T_EX.run[1] ? 'Stopper out, tap open: running off the lower (aqueous) layer' : 'Extract collected';
+      } else if (q && q.kind === 'ev') {
+        const P = (k) => ph(qt, T_EV[k][0], T_EV[k][1]);
+        stopper = false; lift = ease(P('lift')) * (1 - ease(P('back'))); th = 1.95 * ease(P('tilt')) * (1 - ease(P('back'))); Veth = VE * (1 - P('pour'));
+        cap = qt < T_EV.pour[0] ? 'Tilting the funnel: the upper layer is poured out through the top, so it does not pick up water left in the stem' : qt < T_EV.pour[1] ? 'Pouring the ether layer (dried over anhydrous Na₂SO₄) into an evaporating dish' : qt < T_EV.evap[1] ? 'Evaporating the ether on a warm water bath (no flames: ether is extremely flammable)' : 'Collecting the residue';
+      } else if (st.evap) stopper = false;
+      const px = px0 + dx, py = py0 - lift * h * 0.03;
+
+      // ---------------- stand (rod, base, ring behind the funnel)
+      g.fillStyle = TH.stand; g.fillRect(rodX - 0.55 * R, baseY, 3.6 * R, h * 0.02); g.fillRect(rodX - 3, h * 0.02, 6, baseY - h * 0.02);
+      g.strokeStyle = TH.metal; g.lineWidth = 3; g.beginPath(); g.moveTo(rodX, ringY); g.lineTo(px0 - 0.78 * R, ringY); g.stroke();
+      g.beginPath(); g.ellipse(px0, ringY, 0.78 * R, 0.13 * R, 0, Math.PI, 2 * Math.PI); g.stroke(); g.lineWidth = 1;
+      if (!stopper) { g.fillStyle = TH.pick('#e9eef5', '#ffffff'); g.strokeStyle = TH.line(0.5); g.beginPath(); if (g.roundRect) g.roundRect(rodX + 0.3 * R, baseY - 0.2 * R, 0.5 * R, 0.2 * R, 3); else g.rect(rodX + 0.3 * R, baseY - 0.2 * R, 0.5 * R, 0.2 * R); g.fill(); g.stroke(); }
+
+      // ---------------- receiver beaker under the stem, or sliding to the shelf
+      let rv = recv;
+      if (q && q.kind === 'ex' && qt >= T_EX.slide[0]) { const f = ease(ph(qt, T_EX.slide[0], T_EX.slide[1])), sl = slot(st.ext.length); rv = { cx: recv.cx + (sl.cx - recv.cx) * f, base: recv.base + (sl.base - recv.base) * f, bw: recv.bw + (sl.bw - recv.bw) * f, bh: recv.bh + (sl.bh - recv.bh) * f }; }
+      const recFill = q && q.kind === 'ex' ? 0.62 * runF : 0;
+      const rbox = glass(g, rv.cx, rv.base, rv.bw, rv.bh, recFill, COL.aq);
+      if (q && q.kind === 'ex' && runF > 0) {
+        Object.keys(q.cnt).forEach((k) => { for (let j = q.after[k]; j < q.before[k]; j++) { const i = j - q.after[k], p = st.pt[k][j]; if (runF > (i + 1) / (q.cnt[k] + 1) * 0.9) mol(g, rbox.x1 + (0.12 + 0.76 * p.u) * (rbox.x2 - rbox.x1), rbox.y1 + (0.2 + 0.65 * p.v) * (rbox.y2 - rbox.y1) + Math.sin(t * 1.4 + p.ph), Math.max(2.2, R * 0.055), p.col, true); } });
+        if (qt >= T_EX.slide[0]) lab(RNAME[q.r], rv.cx, rv.base + fs * 1.3, fs * 0.85, 'center', 0.7);
+      }
+
+      // ---------------- evaporation: water bath on a hot plate, dish
+      if (q && q.kind === 'ev') {
+        const dx0 = px0 + 2.25 * R, P = (k) => ph(qt, T_EV[k][0], T_EV[k][1]), dw = 1.6 * R, dTop = baseY - 0.95 * R;
+        g.fillStyle = TH.stand; g.fillRect(dx0 - 1.05 * R, baseY - 0.22 * R, 2.1 * R, 0.22 * R); g.fillStyle = '#e0533d'; g.fillRect(dx0 - 0.25 * R, baseY - 0.13 * R, 0.5 * R, 0.05 * R);
+        glass(g, dx0, baseY - 0.22 * R, 1.9 * R, 0.62 * R, 0.75, '#9ccbe8', 0.55);
+        const dl = Math.min(1, P('pour') * 1.2) * (1 - P('evap'));
+        g.save(); g.beginPath(); g.ellipse(dx0, dTop, dw / 2, 0.42 * R, 0, 0, Math.PI); g.closePath(); g.fillStyle = TH.pick('#f4f1ea', '#ffffff'); g.fill(); g.strokeStyle = TH.line(0.55); g.lineWidth = 1.5; g.stroke(); g.clip();
+        if (dl > 0.01) { g.fillStyle = K.rgba(COL.eth, 0.9); g.fillRect(dx0 - dw / 2, dTop + 0.42 * R * (1 - dl * 0.8), dw, R); }
+        const cr = ph(qt, T_EV.evap[0] + 0.6, T_EV.evap[1]) * (1 - P('coll'));
+        if (q.has) Object.keys(q.cnt).forEach((k) => { for (let j = 0; j < q.cnt[k]; j++) { const p = st.pt[k][j], x = dx0 + (p.u - 0.5) * dw * 0.6, y = dTop + 0.42 * R * (0.25 + 0.5 * p.v * (1 - cr * 0.6)); if (dl > 0.05 && cr < 0.5 && j < P('pour') * q.cnt[k]) mol(g, x, y, Math.max(2.2, R * 0.055), p.col, false); if (cr > 0) crystal(g, x, dTop + 0.3 * R - p.v * 0.08 * R, R * 0.09, Math.min(1, cr * 1.6), p.ph); } });
+        g.restore(); g.lineWidth = 1;
+        if (P('evap') > 0 && P('evap') < 1) for (let i = 0; i < 6; i++) { const f = (t * 0.6 + i / 6) % 1; g.strokeStyle = TH.text(0.25 * (1 - f)); g.lineWidth = 2; g.beginPath(); g.moveTo(dx0 - dw * 0.3 + i * dw * 0.12, dTop - f * R * 1.6); g.quadraticCurveTo(dx0 - dw * 0.3 + i * dw * 0.12 + 6 * Math.sin(t * 3 + i), dTop - f * R * 1.6 - 10, dx0 - dw * 0.3 + i * dw * 0.12, dTop - f * R * 1.6 - 18); g.stroke(); g.lineWidth = 1; }
+        if (qt > T_EV.pour[0] && qt < T_EV.pour[1]) { const m = xf([0, -2.3], px, py, R, th); stream(g, m[0], m[1], dx0 - 0.1 * R, dTop + 0.1 * R, COL.eth, 4, t); }
+        lab('warm water bath', dx0 + 1.1 * R, baseY - 0.3 * R, fs * 0.8, 'left', 0.6);
+      }
+
+      // ---------------- funnel: glass, liquid (always level), molecules, outline, tap, stopper
+      const Pw = LOC.map((p) => xf(p, px, py, R, th)), ys = Pw.map((p) => p[1]), lo = Math.min(...ys), hi = Math.max(...ys);
+      const Ltot = levelFor(Pw, (Vaq + Veth) * ML * R * R, lo, hi), Laq = levelFor(Pw, Vaq * ML * R * R, lo, hi);
+      const path = (pts) => { g.beginPath(); pts.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); g.closePath(); };
+      path(Pw); g.fillStyle = TH.tint(0.05); g.fill();
+      g.save(); path(Pw); g.clip();
+      if (Vaq + Veth > 0.2) {
+        g.globalAlpha = 1 - mixF; g.fillStyle = K.rgba(COL.eth, 0.82); g.fillRect(0, Ltot, w, Laq - Ltot); g.fillStyle = K.rgba(COL.aq, 0.85); g.fillRect(0, Laq, w, h * 2);
+        g.globalAlpha = mixF; g.fillStyle = mix(COL.eth, COL.aq, 0.5); g.fillRect(0, Ltot, w, h * 2);
+        for (let i = 0; i < 46; i++) { const y = Ltot + (0.06 + 0.9 * hr(i * 3 + 900)) * (hi - Ltot) + Math.sin(t * 9 + i) * 2, sp = spanAt(Pw, y); if (!sp) continue; const x = sp[0] + (0.08 + 0.84 * hr(i * 3 + 901)) * (sp[1] - sp[0]); g.fillStyle = i % 2 ? K.rgba(COL.eth, 0.95) : K.rgba(COL.aq, 0.95); g.beginPath(); g.arc(x, y, R * (0.05 + 0.08 * hr(i * 3 + 902)), 0, 6.283); g.fill(); }
+        g.globalAlpha = 1;
+        g.strokeStyle = TH.hi(0.55); g.lineWidth = 1.5; g.beginPath(); g.moveTo(0, Ltot); g.lineTo(w, Ltot); g.stroke();
+        if (Vaq > 0.2 && mixF < 0.9) { g.strokeStyle = TH.line(0.45 * (1 - mixF)); g.beginPath(); g.moveTo(0, Laq); g.lineTo(w, Laq); g.stroke(); }
+        g.lineWidth = 1;
+        if (q && q.kind === 'ex' && q.gas && mixF > 0.3) for (let i = 0; i < 14; i++) { const f = (t * 1.3 + i / 14) % 1, y = hi - (hi - Ltot) * f, sp = spanAt(Pw, y); if (!sp) continue; g.strokeStyle = TH.hi(0.8); g.beginPath(); g.arc(sp[0] + (0.15 + 0.7 * hr(i + 40)) * (sp[1] - sp[0]), y, 2 + 2 * hr(i + 41), 0, 6.283); g.stroke(); }
+      }
+      // molecules: A and B in ether as plain dots; ions in water as ringed dots
+      const place = (p, y1, y2) => { const y = y1 + (0.14 + 0.72 * p.v) * (y2 - y1), sp = spanAt(Pw, y); return sp ? [sp[0] + (0.14 + 0.72 * p.u) * (sp[1] - sp[0]), y] : null; };
+      const r0 = Math.max(2.4, R * 0.072);
+      [st.a, st.b].forEach((k) => {
+        let inE = st.cnt(k, st.ether[k]), trFrom = inE, trTo = inE;
+        if (q && q.kind === 'ex') { inE = q.after[k]; trFrom = q.after[k]; trTo = q.before[k]; }
+        let gone0 = 0; if (q && q.kind === 'ev') { inE = Veth > 0.3 ? q.cnt[k] : 0; gone0 = Math.floor(ph(qt, T_EV.pour[0], T_EV.pour[1]) * q.cnt[k]); }
+        if (st.evap && !q) inE = 0;
+        for (let j = 0; j < trTo; j++) {
+          const p = st.pt[k][j], tr = j >= trFrom, i = j - trFrom, isIon = tr && ionF > (i + 1) / (trTo - trFrom + 1);
+          if (tr && runF > (i + 1) / (trTo - trFrom + 1) * 0.9) continue;
+          if ((j >= inE || j < gone0) && !tr) continue;
+          const layE = place(p, Ltot, Vaq > 0.2 ? Laq : hi), layA = place(p, Laq, hi), em = place(p, Ltot, hi), lay = isIon && Vaq > 0.2 ? layA : layE;
+          const pos = mixF > 0 && em && lay ? [lay[0] + (em[0] - lay[0]) * mixF, lay[1] + (em[1] - lay[1]) * mixF] : lay || em;
+          if (pos) mol(g, pos[0] + Math.sin(t * 1.3 + p.ph) * 1.3, pos[1] + Math.cos(t * 1.1 + p.ph) * 1.3, r0, p.col, isIon);
+        }
+      });
+      g.restore();
+      // glass outline, tap and stopper in the funnel's own frame
+      g.save(); g.translate(px, py); g.rotate(th);
+      if (tap && runF > 0 && runF < 0.97) { g.fillStyle = K.rgba(COL.aq, 0.9); g.fillRect(-0.06 * R, 1.6 * R, 0.12 * R, 1.4 * R); }
+      g.beginPath(); OUTL.forEach((p, i) => (i ? g.lineTo(p[0] * R, p[1] * R) : g.moveTo(p[0] * R, p[1] * R))); g.closePath(); g.strokeStyle = TH.line(0.7); g.lineWidth = 2; g.stroke(); g.lineWidth = 1;
+      g.strokeStyle = TH.hi(0.22); g.lineWidth = 3; g.beginPath(); g.moveTo(-0.62 * R, -1.1 * R); g.quadraticCurveTo(-0.85 * R, -0.5 * R, -0.62 * R, 0.25 * R); g.stroke(); g.lineWidth = 1;
+      const tapC = TH.pick('#e9eef5', '#ffffff');
+      g.fillStyle = tapC; g.strokeStyle = TH.line(0.6); g.fillRect(-0.3 * R, 1.67 * R, 0.6 * R, 0.18 * R); g.strokeRect(-0.3 * R, 1.67 * R, 0.6 * R, 0.18 * R);
+      g.fillStyle = '#3d7bd9'; if (tap) g.fillRect(0.3 * R, 1.48 * R, 0.13 * R, 0.56 * R); else g.fillRect(0.3 * R, 1.71 * R, 0.5 * R, 0.1 * R);
+      if (stopper) { g.fillStyle = tapC; g.beginPath(); if (g.roundRect) g.roundRect(-0.25 * R, -2.66 * R, 0.5 * R, 0.2 * R, 3); else g.rect(-0.25 * R, -2.66 * R, 0.5 * R, 0.2 * R); g.fill(); g.stroke(); g.fillRect(-0.16 * R, -2.46 * R, 0.32 * R, 0.2 * R); g.strokeRect(-0.16 * R, -2.46 * R, 0.32 * R, 0.2 * R); }
+      g.restore();
+      // front half of the ring
+      g.strokeStyle = TH.metal; g.lineWidth = 3; g.beginPath(); g.ellipse(px0, ringY, 0.78 * R, 0.13 * R, 0, 0, Math.PI); g.stroke(); g.lineWidth = 1;
+      // labels on the layers when the funnel is upright
+      if (Math.abs(th) < 0.05 && Vaq + Veth > 0.2 && mixF < 0.2) {
+        lab('ether layer', px0 + 1.15 * R, (Ltot + Laq) / 2 + 4, fs * 0.85, 'left', 0.75);
+        if (Vaq > 1.5) lab('aqueous layer', px0 + 0.85 * R, (Laq + hi) / 2 + 4, fs * 0.85, 'left', 0.75);
+      }
+      // stream out of the stem; vent puffs
+      const tip = xf([0, 3.0], px, py, R, th);
+      if (q && q.kind === 'ex' && tap && runF > 0 && runF < 0.97) stream(g, tip[0], tip[1], tip[0], rbox.y1, COL.aq, 3.5, t);
+      if (q && q.kind === 'ex' && qt >= T_EX.vent[0] && qt < T_EX.vent[1] + 0.3) {
+        const v = (qt - T_EX.vent[0]) / 0.9, big = q.gas ? 1.8 : 1;
+        for (let i = 0; i < 6; i++) { const f = (v * 2 + i / 6) % 1; g.fillStyle = TH.text(0.22 * (1 - f) * big); g.beginPath(); g.arc(tip[0] + f * R * 0.9 * big + Math.sin(i) * 4, tip[1] - f * R * 1.1 * big, (0.08 + f * 0.25) * R * big, 0, 6.283); g.fill(); }
+        lab(q.gas ? 'CO₂ + ether vapour' : 'ether vapour', tip[0] + R * 0.5, tip[1] + R * 0.5, fs * 0.85, 'left', 0.85);
+      }
+      // reagent being poured in from a measuring cylinder
+      if (q && q.kind === 'ex' && qt < T_EX.pour[1] + 0.2) {
+        const f = ph(qt, 0, T_EX.pour[1]), mouth = xf([0, -2.3], px, py, R, th), ang = -2.0 + 0.4 * ease(Math.min(1, f * 1.5)), cl = 1.6 * R, cw = 0.42 * R;
+        g.save(); g.translate(mouth[0] + 0.25 * R, mouth[1] - 0.05 * R); g.rotate(ang);
+        g.fillStyle = TH.tint(0.06); g.fillRect(0, -cw / 2, cl, cw); g.fillStyle = K.rgba(COL.aq, 0.85); g.fillRect(cl * (0.35 + 0.6 * f), -cw / 2 + 1.5, cl * (0.63 - 0.6 * f), cw * 0.55);
+        g.strokeStyle = TH.line(0.6); g.lineWidth = 1.5; g.strokeRect(0, -cw / 2, cl, cw); g.restore(); g.lineWidth = 1;
+        if (f > 0.05 && f < 0.98) stream(g, mouth[0] + 0.22 * R, mouth[1] - 0.08 * R, mouth[0], Ltot - 2, COL.aq, 3, t);
+      }
+
+      // ---------------- legend
+      const ly = h * 0.06, lf = fs * 0.85; let lx = X0 + r0;
+      ['A', 'B'].forEach((n, i) => { mol(g, lx, ly - lf * 0.35, r0, DOT[i], false); lab(n, lx + r0 + 4, ly, lf); lx += lf * 2.4; });
+      lab('molecules, in ether', lx - r0, ly, lf, 'left', 0.6);
+      mol(g, X0 + r0, ly + lf * 1.6 - lf * 0.35, r0, TH.text(0.55), true); lab('ion, in water', X0 + r0 * 2 + 6, ly + lf * 1.6, lf, 'left', 0.6);
+
+      // ---------------- shelf of extracts
+      lab('Aqueous extracts', X0, h * 0.215, fs * 0.9, 'left', 0.7);
+      g.strokeStyle = TH.line(0.35); g.lineWidth = 2; g.beginPath(); g.moveTo(X0 - 6, shelfY + 1); g.lineTo(w * 0.99, shelfY + 1); g.stroke(); g.lineWidth = 1;
+      st.ext.forEach((e, i) => {
+        const sl = slot(i), rc = q && q.kind === 'rc' && q.i === i;
+        let at = sl, frac = 0.62, P = (k) => (rc ? ph(qt, T_RC[k][0], T_RC[k][1]) : 0);
+        if (rc) { const f = ease(P('move')) * (1 - ease(P('back'))); at = { cx: sl.cx + (work.cx - sl.cx) * f, base: sl.base + (work.base - sl.base) * f, bw: sl.bw + (work.bw - sl.bw) * f, bh: sl.bh + (work.bh - sl.bh) * f }; frac = 0.62 + 0.12 * P('add'); }
+        g.globalAlpha = e.done && !rc ? 0.45 : 1;
+        const bx = glass(g, at.cx, at.base, at.bw, at.bh, frac, COL.aq);
+        const rr = Math.max(2.2, at.bw * 0.05), conv = rc ? P('ppt') : e.done ? 1 : 0, gone = rc ? P('filt') : e.done ? 1 : 0;
+        Object.keys(e.cnt).forEach((k) => { for (let j = 0; j < e.cnt[k]; j++) {
+          const p = st.pt[k][j], th2 = (j + 1) / (e.cnt[k] + 1), cf = Math.max(0, Math.min(1, (conv - th2 * 0.6) / 0.4));
+          const x = bx.x1 + (0.12 + 0.76 * p.u) * (bx.x2 - bx.x1), y0 = bx.y1 + (0.2 + 0.65 * p.v) * (bx.y2 - bx.y1), yb = bx.y2 - 3 - p.v * at.bh * 0.06;
+          if (cf <= 0) mol(g, x + Math.sin(t * 1.4 + p.ph), y0 + Math.cos(t * 1.2 + p.ph), rr, p.col, true);
+          else if (gone < 1) { const sf = rc ? ease(P('settle')) : 1; crystal(g, x, y0 + (yb - y0) * Math.max(sf, cf * 0.3), at.bw * 0.075 + 2, cf * (1 - gone), p.ph); }
+        } });
+        if (rc) {
+          const add = P('add');
+          if (P('ppt') > 0 && P('settle') < 1) { g.fillStyle = 'rgba(250,250,252,' + 0.6 * Math.min(1, P('ppt') * 2) * (1 - P('settle')) * (Object.keys(e.cnt).some((k) => e.cnt[k] > 0) ? 1 : 0) + ')'; g.fillRect(bx.x1, bx.y1, bx.x2 - bx.x1, bx.y2 - bx.y1); }
+          if (e.r === 'nahco3' && add > 0.05 && P('settle') < 0.6) for (let i = 0; i < 16; i++) { const f = (t * 1.1 + i / 16) % 1; g.strokeStyle = TH.hi(0.85); g.beginPath(); g.arc(bx.x1 + (0.1 + 0.8 * hr(i + 70)) * (bx.x2 - bx.x1), bx.y2 - f * (bx.y2 - bx.y1), 1.5 + 2 * hr(i + 71), 0, 6.283); g.stroke(); }
+          if (add > 0 && add < 1 && P('move') >= 1) {
+            const dxp = at.cx + at.bw * 0.12, dtop = at.base - at.bh - h * 0.16;
+            g.fillStyle = '#c0392b'; g.beginPath(); g.ellipse(dxp, dtop, 6, 9, 0, 0, 6.283); g.fill(); g.fillStyle = TH.tint(0.1); g.fillRect(dxp - 3, dtop + 8, 6, h * 0.1); g.strokeStyle = TH.line(0.5); g.strokeRect(dxp - 3, dtop + 8, 6, h * 0.1);
+            const f = (add * 6) % 1, dy = dtop + 8 + h * 0.1 + f * (bx.y1 - dtop - 8 - h * 0.1); g.fillStyle = K.rgba('#dfe8f2', 0.95); g.beginPath(); g.arc(dxp, dy, 2.5, 0, 6.283); g.fill();
+            lab(BACK[e.r], dxp - 10, dtop + 4, fs * 0.9, 'right', 0.85);
+          }
+          if (P('filt') > 0) lab('filter, dry', at.cx, at.base - at.bh - 6, fs * 0.8, 'center', 0.6 * (1 - P('back')));
+        }
+        g.globalAlpha = 1;
+        if (!rc || P('move') < 0.2) lab((i + 1) + ' · ' + RNAME[e.r].replace('5 % ', ''), sl.cx, shelfY + fs * 1.3, fs * 0.8, 'center', e.done ? 0.45 : 0.75);
+      });
+
+      // ---------------- products on watch glasses
+      lab('Products (dried)', w * 0.985, h * 0.56, fs * 0.9, 'right', 0.7);
+      const pend = q && (q.kind === 'rc' || q.kind === 'ev') ? (q.kind === 'rc' ? (Object.values(q.e.parts).reduce((x, y) => x + y, 0) > 0.005 ? { parts: q.e.parts, m: q.m, a: ph(qt, T_RC.filt[0] + 0.3, T_RC.back[1]) } : null) : q.has ? { parts: st.ether, m: q.m, a: ph(qt, T_EV.coll[0], T_EV.coll[1]) } : null) : null;
+      const prods = st.out.map((o) => ({ parts: o.parts, m: o.m, a: 1, p: o.p })); if (pend && pend.a > 0) prods.push({ ...pend, p: 'P' + (st.out.length + 1) });
+      prods.forEach((o, i) => {
+        const y = prodY(i), gw = Math.min(w * 0.1, 1.9 * R); g.globalAlpha = o.a;
+        g.strokeStyle = TH.line(0.55); g.lineWidth = 1.5; g.beginPath(); g.ellipse(prodX, y, gw / 2, gw * 0.14, 0, 0, Math.PI); g.stroke(); g.lineWidth = 1;
+        const nC = Math.max(2, Math.round(o.m * 26)); for (let j = 0; j < nC; j++) crystal(g, prodX + (hr(j * 5 + i * 50) - 0.5) * gw * 0.55 * (1 - j / nC * 0.5), y + gw * 0.06 - (j / nC) * gw * 0.12, gw * 0.06, 1, hr(j * 5 + i * 50 + 1) * 6);
+        lab(o.p + '  ' + o.m.toFixed(3) + ' g', prodX, y - gw * 0.12 - 4, fs * 0.85, 'center', 0.85);
+        let dxs = prodX + gw / 2 + 6; Object.keys(o.parts).filter((k) => o.parts[k] > 0.005).forEach((k) => { mol(g, dxs, y, Math.max(2.2, r0 * 0.8), tagCol(k), false); dxs += r0 * 2.4; });
+        g.globalAlpha = 1;
+      });
+
+      if (cap) K.caption(cap);
+      else if (!st.evap && !st.ext.length) K.caption('A and B are dissolved in ether. Choose a reagent to shake with: anything that reacts becomes an ion and moves into the water.');
+      else if (!st.evap) K.caption('Ether layer: ' + ([st.a, st.b].filter((k) => st.ether[k] > 0.005).map(st.tag).join(' + ') || 'nothing left') + '. Recover the extracts, or shake again.');
     },
   });
 
