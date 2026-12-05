@@ -232,7 +232,7 @@
       '<tr><td><i>Σ products</i></td><td>' + num(Math.round(sp * 10) / 10) + ' kJ</td></tr>' +
       '<tr><th>Reactants: ΔfH°</th><th></th></tr>' + rows(res.hess.lines.react) +
       '<tr><td><i>Σ reactants</i></td><td>' + num(Math.round(sr * 10) / 10) + ' kJ</td></tr>' +
-      '<tr class="sum"><td>ΔH° = Σ products − Σ reactants</td><td>' + num(res.hess.dh) + ' kJ</td></tr></table>' +
+      '<tr class="sum"><td>$\\Delta H^\\circ = \\sum \\Delta_f H^\\circ_{\\text{products}} - \\sum \\Delta_f H^\\circ_{\\text{reactants}}$</td><td>' + num(res.hess.dh) + ' kJ</td></tr></table>' +
       (res.hess.dh !== res.dh ? '<p class="eq-note">Tables give ' + num(res.hess.dh) + ' kJ here; textbooks quote ' + num(res.dh) + ' kJ per ' + 'mole of water for strong acid + strong base (small differences come from the data set and concentration used).</p>' : '');
   }
 

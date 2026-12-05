@@ -96,6 +96,8 @@ Object.values(C.CH).forEach((c) => {
   expect(['fecl3', 'kscn'], 'yellow', 'deep red');        // 1 M FeCl3 diluted 1 : 1
   expect(['starch', 'i2'], 'yellow-brown', 'blue-black');
   expect(['zn', 'cuso4h'], 'blue', 'colourless');
+  expect(['cuso4a', 'naoh'], 'blue', 'colourless');   /* anhydrous CuSO4 dissolves: blue solution, Cu(OH)2 precipitates out */
+  expectNo(['cuso4a', 'bacl2'], 'dissolved CuSO4 stays blue while BaSO4 precipitates');
   expect(['kmno4', 'feso4', 'h2so4'], 'purple', 'light yellow');
   expect(['hcl', 'naoh', 'phph'], 'colourless', 'pink', 2);
   expect(['hcl', 'naoh', 'mo'], 'red', 'yellow');
