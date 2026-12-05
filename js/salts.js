@@ -44,11 +44,11 @@
       Mn: o('Very pale pink solution (nearly colourless).', { liq: '#f3dde3', word: 'very pale pink' }), Ni: o('Green solution.', { liq: '#9bd48a', word: 'green' }), Co: o('Pink solution.', { liq: '#e9a3b5', word: 'pink' }),
     },
     flame: { Na: o('Persistent golden-yellow flame.', { fume: '#ffd24a' }), K: o('Fleeting lilac flame.', { fume: '#c6a2ff' }), Ca: o('Brick-red flame.', { fume: '#e0553a' }), Ba: o('Apple-green flame.', { fume: '#9ad65a' }), Cu: o('Blue-green flame.', { fume: '#4fc4b0' }) },
-    flameCo: { K: o('Crimson-violet flame (the sodium yellow is cut out).', { fume: '#c63d7c' }) },
+    flameCo: { K: o('Crimson-violet flame (the sodium yellow is cut out).', { fume: '#c63d7c' }), Ca: o('Light green flame through the blue glass.', { fume: '#9fdc8a' }) },
     dilHCl: { CO3: o('Brisk effervescence: a colourless, odourless gas that turns lime water milky.', { gas: 1 }), S: o('Colourless gas with a rotten-egg smell; it blackens lead acetate paper.', { gas: 1 }) },
     concH2SO4: {
       Cl: o('Colourless pungent gas that fumes in moist air; dense white fumes with a rod dipped in ammonia.', { gas: 1, fume: '#eeeeee' }), Br: o('Reddish-brown vapours with pungent fumes.', { gas: 1, fume: '#a0451c' }), I: o('Violet vapours and a dark solid.', { gas: 1, fume: '#6a2f8f' }),
-      NO3: o('Colourless pungent fumes of nitric acid on heating.', { gas: 1 }), CO3: o('Brisk effervescence of a colourless, odourless gas.', { gas: 1 }), S: o('Rotten-egg smell (H₂S) and a pale yellow deposit of sulfur.', { gas: 1 }),
+      NO3: o('Light brown fumes of NO₂ on heating (nitric acid formed partly decomposes); they get much denser if copper turnings are added.', { gas: 1, fume: '#b5804f' }), CO3: o('Brisk effervescence of a colourless, odourless gas.', { gas: 1 }), S: o('Rotten-egg smell (H₂S) and a pale yellow deposit of sulfur.', { gas: 1 }),
     },
     cu: { NO3: o('Brown fumes (NO₂) and the solution turns blue.', { gas: 1, fume: '#8a4b1d', liq: '#4aa8d8' }) },
     bacl2: { SO4: o('White precipitate, insoluble in dilute HCl.', { ppt: W }), CO3: o('White precipitate that dissolves in dilute HCl with effervescence.', { ppt: W }) },

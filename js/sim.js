@@ -59,7 +59,7 @@
       this.view = 'beaker'; this.userSpeed = 1; this.dark = false;
       this.running = false; this.t = 0; this.last = 0; this.ids = []; this.res = null;
       this.onFrame = null;
-      this.clock = 0; this.ripples = []; this.shocks = []; this.stir = 0; this.lastRip = 0;
+      this.clock = 0; this.ripples = []; this.shocks = []; this.stir = 0; this.lastRip = 0; this.rodPhase = 0; this.vortex = 0; this.lastPourRip = 0;
       this.ptr = { x: -999, y: -999, in: false }; this.hoverGraph = null;
       const toLogical = (e) => { const r = this.cv.getBoundingClientRect(), c = this.crop || { x: 0, y: 0, w: W, h: H }; return { x: c.x + ((e.clientX - r.left) / r.width) * c.w, y: c.y + ((e.clientY - r.top) / r.height) * c.h }; };
       this.cv.style.touchAction = 'manipulation';
@@ -114,6 +114,11 @@
       this.tEnd = this.tPour + this.D;
       this.tTotal = this.tEnd + 6;
       this.ph1 = res.ph1; this.ph0 = res.ph0;
+      // a glass rod stirs the beaker while the reagents go in and for a while after (not for metal strips, floating metals, foam, flames or a dry crucible)
+      const fx0 = this.fx, firstLiq = this.pourItems.findIndex((it) => it.kind === 'liquid');
+      this.useRod = !this.dry && !fx0.metalStrip && !fx0.metalFloat && !fx0.foam && !fx0.burn && firstLiq >= 0;
+      this.stirStart = this.pourItems.length > 1 ? (firstLiq + 0.75) * this.PT : this.tPour - 0.4;
+      this.stirEnd = this.tPour + clamp(0.3 * this.D, 1.2, 3);
       this.computeColors();
       this.buildTemperature();
       this.buildParticles();
@@ -128,7 +133,19 @@
     computeColors() {
       const col = C.liquidColours(this.ids, this.res, this.ph0, this.ph1);
       this.c0 = col.c0; this.c1 = col.c1; this.indActive = col.indActive; this.indColor1 = col.indColor1;
+      // colour of the liquid after the first k reagents are in (the mixture builds up pour by pour)
+      const ids = this.pourItems.map((it) => it.id), part = { solidIds: this.res.solidIds, equation: this.res.equation, fx: {} };
+      this.cStage = ids.map((_, k) => (k ? C.liquidColours(ids.slice(0, k), part, this.ph0, this.ph0).c0 : WATER));
+      this.cStage.push(this.c0);
     }
+
+    // how hard the glass rod is stirring at time t (0 to 1)
+    stirAt(t) {
+      if (!this.useRod) return 0;
+      return smooth((t - this.stirStart) / 0.4) * (1 - smooth((t - this.stirEnd) / 0.5));
+    }
+    rodWeight() { return this.useRod && this.level > 0.06 ? Math.max(this.stirAt(this.t), this.stir) : 0; }
+    entryOf(it) { return it && it.kind === 'drop' ? 352 : 378; }   /* where a reagent meets the liquid: under the bottle lip or the dropper tip */
 
     buildTemperature() {
       const fx = this.fx, res = this.res;
@@ -264,6 +281,7 @@
       this.ripples = this.ripples.filter((r) => this.clock - r.t0 < 2.4);
       this.shocks = this.shocks.filter((r) => this.clock - r.t0 < 0.9);
       this.stir = Math.max(0, this.stir - dt * 0.55);
+      if (this.res) this.rodPhase = (this.rodPhase || 0) + dt * 7 * this.rodWeight() * (this.running ? Math.min(2, this.userSpeed) : this.stir > 0.05 ? 1 : 0);
       if (this.running && this.res) {
         this.t += dt * this.userSpeed;
         if (this.t >= this.tTotal) { this.t = this.tTotal; this.running = false; this.done = true; }
@@ -281,6 +299,7 @@
     // ------------------------------------------------------------ simulation step
     step(dt, idle) {
       const res = this.res, fx = this.fx, p = this.progress(this.t);
+      if (!idle) this.computeLevel();
       const surf = this.surfaceY();
       // temperature trace
       if (!idle && this.t - this.lastGraph > 0.12) { this.graph.push([this.t, this.temperatureAt(this.t)]); this.lastGraph = this.t; }
@@ -330,13 +349,21 @@
       for (let i = this.sparks.length - 1; i >= 0; i--) { const s = this.sparks[i]; s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 300 * dt; s.life -= dt; if (s.life <= 0) this.sparks.splice(i, 1); }
       // precipitate particles
       if (fx.ppt && !idle) {
-        const bottom = BBOT - 3 - this.sedHeight();
+        const bottom = BBOT - 3 - this.sedHeight(), rw = this.useRod ? this.stirAt(this.t) : 0;
+        const ex = this.entryOf(this.pourItems[this.pourItems.length - 1]), spread = lerp(16, BW * 0.6, smooth(p / 0.35));
         this.pptP.forEach((q) => {
           if (this.stir > 0.02 && q.started) { q.x = clamp(q.x + (Math.random() - 0.5) * this.stir * 70 * dt, BX + 8, BX + BW - 8); if (!q.settled) q.y -= this.stir * 18 * dt; }
           if (p < q.thr) { q.started = false; q.settled = false; return; }
-          if (!q.started) { q.started = true; q.y = surf + (BBOT - surf) * rnd(0, 0.55); q.settled = false; }
+          if (!q.started) {   // a new bit of solid appears inside the growing cloud around the point where the reagent came in
+            q.started = true; q.settled = false; q.vx = rnd(-28, 28);
+            q.x = clamp(ex + rnd(-spread, spread), BX + 8, BX + BW - 8);
+            q.y = clamp(surf + 4 + rnd(0, 1) * (14 + spread * 1.1), surf + 3, BBOT - 8);
+          }
           if (fx.ppt.noSettle) { q.x += Math.sin(this.t * 1.3 + q.ox) * 6 * dt; q.y += Math.cos(this.t * 1.1 + q.ox) * 5 * dt; q.y = clamp(q.y, surf + 4, BBOT - 6); }
-          else if (!q.settled) { q.y += q.vy * dt; if (q.y >= bottom) { q.settled = true; q.y = bottom; } }
+          else if (!q.settled) {
+            q.x = clamp(q.x + (q.vx || 0) * dt + Math.sin(this.rodPhase * 0.5 + q.ox) * 45 * rw * dt, BX + 6, BX + BW - 6); q.vx = (q.vx || 0) * (1 - Math.min(1, 1.6 * dt));
+            q.y += q.vy * dt * (1 - 0.85 * rw); if (q.y >= bottom) { q.settled = true; q.y = bottom; }
+          }
         });
       }
       // micro particles
@@ -464,10 +491,9 @@
       return { u: t / this.PT, stage: 'active' };
     }
 
-    drawBeakerView(ctx) {
-      const fx = this.fx, res = this.res, d = this.dark;
-      const p = this.p;
-      // level animation
+    // liquid level from what has been poured in so far
+    computeLevel() {
+      const fx = this.fx, p = this.p || 0;
       let tgt = 0;
       this.pourItems.forEach((it, i) => {
         const ps = this.pourState(i);
@@ -478,6 +504,11 @@
       if (this.dry) tgt = 0;
       if (fx.consumeLiquid) tgt *= 1 - 0.7 * p;
       this.level = clamp(tgt, 0, 0.82);
+    }
+
+    drawBeakerView(ctx) {
+      this.computeLevel();
+      this.vortex = this.rodWeight();
 
       this.drawAmbient(ctx);
       this.drawStand(ctx);
@@ -491,6 +522,17 @@
 
     drawStand(ctx) {
       const d = this.dark;
+      if (!this.hasHeat && !this.dry) {   // a lab jack (scissor lift) holds the beaker at working height
+        const y0 = 408, y1 = BENCH - 6, ym = (y0 + y1) / 2;
+        ctx.fillStyle = d ? '#9aa3b0' : '#7c8591'; ctx.fillRect(316, 402, 168, 6); ctx.fillRect(322, y1, 156, 6);
+        ctx.strokeStyle = d ? '#7b8594' : '#59616d'; ctx.lineWidth = 3.5; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(336, y0); ctx.lineTo(464, y1); ctx.moveTo(336, y1); ctx.lineTo(464, y0); ctx.stroke();
+        ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(336, ym); ctx.lineTo(500, ym); ctx.stroke();
+        ctx.fillStyle = d ? '#c9b8e6' : '#5d6874'; ctx.beginPath(); ctx.arc(400, ym, 4, 0, 6.3); ctx.fill();
+        ctx.beginPath(); ctx.roundRect(500, ym - 6, 9, 12, 3); ctx.fill();
+        ctx.lineCap = 'butt'; ctx.lineWidth = 1;
+        return;
+      }
       ctx.strokeStyle = d ? '#7b8594' : '#59616d'; ctx.lineWidth = 4; ctx.lineCap = 'round';
       ctx.beginPath(); ctx.moveTo(322, 408); ctx.lineTo(300, BENCH); ctx.moveTo(478, 408); ctx.lineTo(500, BENCH); ctx.moveTo(400, 408); ctx.lineTo(400, BENCH - 8); ctx.stroke();
       ctx.fillStyle = d ? '#aab3c0' : '#8c95a1'; ctx.fillRect(312, 402, 176, 5);
@@ -532,6 +574,7 @@
 
     waveAt(x, surf) {
       let y = surf + Math.sin(x * 0.045 + this.clock * 2.1) * 1.3 + Math.sin(x * 0.11 - this.clock * 3.2) * 0.8;
+      if (this.vortex > 0.01) { const dx = (x - 400) / 52; y += this.vortex * (7 * Math.exp(-dx * dx) - 2.2 + Math.sin(x * 0.09 - this.rodPhase) * 0.9); }   /* stirring: the surface dips in the middle and climbs the walls */
       for (let i = 0; i < this.ripples.length; i++) {
         const r = this.ripples[i], a = this.clock - r.t0, dx = Math.abs(x - r.x);
         y += r.amp * 7 * Math.exp(-a * 1.6) * Math.sin(dx * 0.13 - a * 11) * Math.exp(-dx * 0.011);
@@ -591,8 +634,10 @@
         const g = ctx.createRadialGradient(400, cy, 10, 400, cy, 300);
         g.addColorStop(0, rgba('#ff8f6e', 0.34 * heat)); g.addColorStop(1, rgba('#ff8f6e', 0));
         ctx.fillStyle = g; ctx.fillRect(60, 40, 680, 440);
-        ctx.strokeStyle = rgba('#ffc8a0', 0.16 * heat); ctx.lineWidth = 3; ctx.lineCap = 'round';
-        for (let i = 0; i < 6; i++) {
+        /* heat shimmer only when the liquid is really hot (above about 45 °C); a few degrees of warming is invisible in a real beaker */
+        const sh = clamp((T - 45) / 20, 0, 1);
+        ctx.strokeStyle = rgba('#ffc8a0', 0.16 * sh); ctx.lineWidth = 3; ctx.lineCap = 'round';
+        for (let i = 0; i < (sh > 0.02 ? 6 : 0); i++) {
           const bx = 330 + i * 28, off = (this.clock * 40 + i * 37) % 120;
           ctx.beginPath();
           for (let k = 0; k <= 8; k++) { const y = BTOP - 6 - off - k * 9, x = bx + Math.sin(k * 0.9 + this.clock * 3 + i) * 5; if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); }
@@ -630,17 +675,25 @@
       ctx.clip();
       // liquid
       if (this.level > 0.005) {
-        const col = this.liquidColorNow();
-        const g = ctx.createLinearGradient(0, surf, 0, BBOT);
-        g.addColorStop(0, rgba(col, 0.82)); g.addColorStop(1, rgba(col, 0.95));
+        // the new colour spreads out from where the reagent goes in, then fills the beaker
+        const sp = this.spreadColours(surf);
+        const g = ctx.createRadialGradient(sp.x, sp.y, 0, sp.x, sp.y, sp.r);
+        g.addColorStop(0, rgba(sp.b, 0.86)); g.addColorStop(0.55, rgba(sp.b, 0.86)); g.addColorStop(1, rgba(sp.a, 0.86));
         ctx.fillStyle = g; this.liquidPath(ctx, surf); ctx.fill();
-        // milky cloud for suspended precipitate
+        const dg = ctx.createLinearGradient(0, surf, 0, BBOT);   /* deeper liquid looks a little darker */
+        dg.addColorStop(0, 'rgba(0,0,0,0)'); dg.addColorStop(1, 'rgba(10,20,40,.1)');
+        ctx.fillStyle = dg; this.liquidPath(ctx, surf); ctx.fill();
+        // milky cloud for suspended precipitate: it starts where the reagent comes in and billows out
         if (fx.ppt) {
           let cloud;
           if (fx.ppt.noSettle) cloud = clamp(fx.ppt.amount, 0, 1) * 0.55 * smooth(p * 2);
           else { const n = this.pptP.length || 1; const susp = this.pptP.filter((q) => q.started && !q.settled).length / n; cloud = Math.max(susp * 0.75, 0.2 * smooth(p * 1.5)) * clamp(fx.ppt.amount + 0.2, 0, 1); }   /* fine particles keep the liquid milky long after most has settled */
           if (fx.ppt.redissolve) cloud *= 1 - smooth((p - 0.55) / 0.3);
-          if (cloud > 0.01) { ctx.fillStyle = rgba(fx.ppt.color, cloud); this.liquidPath(ctx, surf); ctx.fill(); }
+          if (cloud > 0.01) {
+            const r = lerp(30, 340, smooth(p / 0.3)), cg = ctx.createRadialGradient(sp.x, sp.y + 10, 0, sp.x, sp.y + 10, r);
+            cg.addColorStop(0, rgba(fx.ppt.color, Math.min(0.92, cloud * 1.35))); cg.addColorStop(0.6, rgba(fx.ppt.color, cloud)); cg.addColorStop(1, rgba(fx.ppt.color, cloud * (0.15 + 0.85 * smooth(p / 0.3))));
+            ctx.fillStyle = cg; this.liquidPath(ctx, surf); ctx.fill();
+          }
         }
         // surface shine
         ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 2; ctx.beginPath();
@@ -666,8 +719,13 @@
       // suspended ppt particles
       if (fx.ppt) {
         const fade = fx.ppt.redissolve ? 1 - smooth((p - 0.55) / 0.3) : 1;
-        ctx.fillStyle = rgba(fx.ppt.color, 0.95 * fade); ctx.strokeStyle = 'rgba(40,55,85,' + (0.45 * fade) + ')'; ctx.lineWidth = 0.9;
-        this.pptP.forEach((q) => { if (q.started && !q.settled && fade > 0.02) { ctx.beginPath(); ctx.arc(q.x, q.y, q.s * 1.25, 0, 6.3); ctx.fill(); ctx.stroke(); } });
+        ctx.fillStyle = rgba(fx.ppt.color, 0.9 * fade); ctx.strokeStyle = 'rgba(40,55,85,' + (0.3 * fade) + ')'; ctx.lineWidth = 0.8;
+        this.pptP.forEach((q) => {   /* each bit of precipitate is a small irregular floc, not a bead */
+          if (!q.started || q.settled || fade <= 0.02) return;
+          ctx.beginPath();
+          for (let k = 0; k < 3; k++) { const ox = Math.cos(q.ox + k * 2.1) * q.s * 0.85, oy = Math.sin(q.ox * 1.7 + k * 2.1) * q.s * 0.6, r = q.s * (0.75 + 0.15 * k); ctx.moveTo(q.x + ox + r, q.y + oy); ctx.arc(q.x + ox, q.y + oy, r, 0, 6.3); }
+          ctx.fill(); ctx.stroke();
+        });
       }
       // solid granules
       this.drawGranules(ctx);
@@ -679,7 +737,29 @@
         ctx.fillStyle = b.c ? rgba(b.c, 0.55) : 'rgba(255,255,255,.45)'; ctx.fill();
         ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.lineWidth = 0.8; ctx.stroke();
       });
-      // gas flowing in (CO2 into limewater)
+      // brisk effervescence: a ring of tiny bubbles (froth) gathers on the surface
+      const gasR = fx.gas && this.res.reacts && !fx.consumeLiquid ? fx.gas.rate * (p <= 0 ? 0 : p < 0.1 ? p / 0.1 : 1 - ((p - 0.1) / 0.9) * 0.82) : 0;
+      if (gasR > 0.15 && this.level > 0.05) {
+        ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 0.7;
+        const nf = Math.round(46 * Math.min(1, gasR));
+        for (let i = 0; i < nf; i++) { const x = BX + 6 + ((i * 37.3) % (BW - 12)), r = 1.4 + ((i * 7) % 5) * 0.45, y = this.waveAt(x, surf) - r * 0.6 + Math.sin(this.clock * 9 + i * 1.7) * 0.8; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.3); ctx.fill(); ctx.stroke(); }
+      }
+      // hot liquid: water condenses as a fog on the cooler glass above it
+      const steamK = this.steamAmount();
+      if (steamK > 0.02) {
+        const fg = ctx.createLinearGradient(0, BTOP, 0, surf);
+        fg.addColorStop(0, 'rgba(235,242,250,' + (0.05 * steamK) + ')'); fg.addColorStop(1, 'rgba(235,242,250,' + (0.32 * steamK) + ')');
+        ctx.fillStyle = fg; ctx.fillRect(BX, BTOP, BW, surf - BTOP);
+        ctx.fillStyle = 'rgba(255,255,255,' + (0.5 * steamK) + ')';
+        for (let i = 0; i < 18; i++) { const y = BTOP + 8 + ((i * 47) % Math.max(10, surf - BTOP - 12)), x = i % 2 ? BX + 4 + (i % 3) : BX + BW - 5 - (i % 3); ctx.beginPath(); ctx.arc(x, y, 1.3 + (i % 3) * 0.5, 0, 6.3); ctx.fill(); }
+      }
+      // gas flowing in (CO2 into limewater) through a delivery tube
+      if (fx.gasIn && this.t >= this.tPour - 0.6) {
+        const tx = BX + BW * 0.62, d2 = this.dark;
+        ctx.strokeStyle = d2 ? 'rgba(210,230,250,.75)' : 'rgba(70,100,130,.75)'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(tx, BBOT - 10); ctx.lineTo(tx, BTOP - 70); ctx.stroke();
+        ctx.strokeStyle = d2 ? 'rgba(23,10,43,.9)' : 'rgba(238,243,248,.9)'; ctx.lineWidth = 3; ctx.stroke(); ctx.lineCap = 'butt';
+      }
       if (fx.gasIn && this.phase !== 'pour' && p < 0.95) {
         for (let i = 0; i < 6; i++) {
           const k = (this.t * 1.6 + i / 6) % 1;
@@ -688,6 +768,7 @@
         }
       }
       ctx.restore();
+      this.drawRod(ctx, surf);
       // boiling shimmer
       if (fx.boil && this.phase !== 'pour') {
         for (let i = 0; i < 3; i++) { ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.beginPath(); ctx.arc(BX + 40 + i * 60, surf + 2, 8 + 3 * Math.sin(this.t * 8 + i), Math.PI, 2 * Math.PI); ctx.stroke(); }
@@ -701,6 +782,61 @@
       // graduation marks
       ctx.strokeStyle = d ? 'rgba(220,235,255,.55)' : 'rgba(40,70,100,.5)'; ctx.lineWidth = 1.5; ctx.fillStyle = ctx.strokeStyle; ctx.font = '10px system-ui, sans-serif'; ctx.textAlign = 'left';
       [[0.25, '50'], [0.5, '100'], [0.75, '150']].forEach(([f, l]) => { const y = BBOT - f * (BH - 26); ctx.beginPath(); ctx.moveTo(BX + BW - 20, y); ctx.lineTo(BX + BW - 4, y); ctx.stroke(); ctx.fillText(l, BX + BW - 42, y + 3); });
+      // a cold beaker: dew condenses on the outside below the liquid line, and below 0 °C it freezes to frost
+      const T = this.T == null ? 25 : this.T, dew = clamp((18 - T) / 10, 0, 1), frost = clamp((2 - T) / 10, 0, 1);
+      if (dew > 0.02 && this.level > 0.05) {
+        for (let i = 0; i < 34; i++) {
+          const side = i % 2 ? 1 : -1, y = surf + 6 + ((i * 53) % Math.max(8, BBOT - surf - 10)), x = side > 0 ? BX + BW + 2.5 : BX - 2.5, r = 1.6 + (i % 4) * 0.55;
+          ctx.fillStyle = 'rgba(200,225,250,' + (0.7 * dew) + ')'; ctx.beginPath(); ctx.ellipse(x, y, r * 0.8, r, 0, 0, 6.3); ctx.fill();
+          ctx.fillStyle = 'rgba(255,255,255,' + (0.9 * dew) + ')'; ctx.beginPath(); ctx.arc(x - 0.4, y - r * 0.35, r * 0.3, 0, 6.3); ctx.fill();
+        }
+      }
+      if (frost > 0.02) {
+        ctx.strokeStyle = 'rgba(240,248,255,' + (0.9 * frost) + ')'; ctx.lineWidth = 4 + 3 * frost;
+        ctx.beginPath(); ctx.moveTo(BX - 2, BBOT - 70 * frost); ctx.lineTo(BX - 2, BBOT - 14); ctx.quadraticCurveTo(BX - 2, BBOT + 2, BX + 14, BBOT + 2); ctx.lineTo(BX + BW - 14, BBOT + 2); ctx.quadraticCurveTo(BX + BW + 2, BBOT + 2, BX + BW + 2, BBOT - 14); ctx.lineTo(BX + BW + 2, BBOT - 70 * frost); ctx.stroke();
+        ctx.lineWidth = 1;
+      }
+    }
+
+    // colours for the liquid: a (far from the inflow), b (near it), spreading over radius r from (x, y)
+    spreadColours(surf) {
+      const n = this.pourItems.length, y = surf + 8;
+      if (this.phase === 'pour' && n) {
+        let i = 0;
+        for (let k = 0; k < n; k++) if (this.t >= k * this.PT + this.PT * 0.38) i = k;
+        const u = clamp((this.t - i * this.PT) / this.PT, 0, 1), f = smooth((u - 0.38) / 0.62);
+        const b = this.cStage[i + 1], a = i === 0 ? b : this.cStage[i];
+        return { a, b, x: this.entryOf(this.pourItems[i]), y, r: lerp(12, 330, f) };
+      }
+      const p = this.p, x = this.entryOf(this.pourItems[n - 1]);
+      if (this.res.reacts === false && !this.indActive) return { a: this.c0, b: this.c0, x, y, r: 300 };
+      return { a: C.absMix(this.c0, this.c1, smooth(p * 1.25)), b: C.absMix(this.c0, this.c1, smooth(Math.min(1, p * 3))), x, y, r: lerp(26, 340, smooth(p * 1.6)) };
+    }
+
+    steamAmount() {
+      if (this.dry || this.level < 0.05) return 0;
+      const T = this.T == null ? 25 : this.T;
+      return Math.max(clamp((T - 40) / 35, 0, 1), this.fx.boil && this.phase !== 'pour' ? 1 : 0);
+    }
+
+    // the glass stirring rod: rests against the rim, circles through the liquid while stirring (bent by refraction below the surface)
+    drawRod(ctx, surf) {
+      if (!this.useRod) return;
+      const w = this.rodWeight(), k = smooth(w * 1.6), th = this.rodPhase, R = 46, d = this.dark;
+      const tx = lerp(BX + 44, 400 + R * Math.cos(th), k), ty = lerp(BBOT - 7, BBOT - 24 + 6 * Math.sin(th), k);
+      const hx = lerp(BX - 4, 414 + 0.3 * R * Math.cos(th), k), hy = lerp(BTOP - 62, BTOP - 80, k);
+      const glass = d ? 'rgba(215,235,255,.8)' : 'rgba(105,135,165,.85)';
+      const seg = (x0, y0, x1, y1, a) => {
+        ctx.globalAlpha = a; ctx.lineCap = 'round';
+        ctx.strokeStyle = glass; ctx.lineWidth = 5.5; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+        ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 1.3; ctx.beginPath(); ctx.moveTo(x0 - 1.2, y0); ctx.lineTo(x1 - 1.2, y1); ctx.stroke();
+        ctx.globalAlpha = 1; ctx.lineCap = 'butt';
+      };
+      const wet = this.level > 0.02 && surf < ty;
+      if (!wet) { seg(hx, hy, tx, ty, 1); return; }
+      const s = clamp((surf - hy) / (ty - hy), 0, 1), sx = lerp(hx, tx, s), shift = (tx - hx) * 0.18 + 3;   /* the part under water looks displaced */
+      seg(hx, hy, sx, surf, 1);
+      seg(sx + shift * 0.15, surf + 1, tx + shift, ty, 0.6);
     }
 
     drawGranules(ctx) {
@@ -800,34 +936,30 @@
       if (fx.burn && p > 0.02 && p < 0.95) this.flame(ctx, 400, 350, 1, fx.burn.color, '#fff', 0.8);
     }
 
+    // digital thermometer: a steel probe in the liquid, its cable running to the meter on the bench
     drawThermometer(ctx) {
       const d = this.dark;
-      const x = 590, top = 140, bot = 398;
-      ctx.fillStyle = d ? 'rgba(220,235,255,.12)' : 'rgba(255,255,255,.8)';
-      ctx.strokeStyle = d ? 'rgba(220,235,255,.7)' : 'rgba(70,100,130,.8)'; ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.roundRect(x - 8, top - 6, 16, bot - top - 4, 8); ctx.fill(); ctx.stroke();
-      ctx.beginPath(); ctx.arc(x, bot + 8, 14, 0, 6.3); ctx.fill(); ctx.stroke();
-      const T = this.T == null ? 25 : this.T;
-      const f = clamp((T - this.tLo) / (this.tHi - this.tLo), 0, 1);
-      const hot = T > 27, cold = T < 23;
-      const col = hot ? '#e53935' : cold ? '#1e88e5' : '#d94b3d';
-      ctx.fillStyle = col;
-      ctx.beginPath(); ctx.arc(x, bot + 8, 11, 0, 6.3); ctx.fill();
-      const mh = (bot - top - 16) * f + 6;
-      ctx.fillRect(x - 3, bot - mh, 6, mh);
-      ctx.fillStyle = d ? '#d8c8f0' : '#44505f'; ctx.font = '10px system-ui, sans-serif'; ctx.textAlign = 'right';
-      const steps = 5;
-      for (let i = 0; i <= steps; i++) {
-        const v = this.tLo + ((this.tHi - this.tLo) * i) / steps;
-        const y = bot - 6 - ((bot - top - 16) * i) / steps;
-        ctx.fillRect(x + 10, y - 0.5, 6, 1.2);
-        ctx.textAlign = 'left'; ctx.fillText(Math.round(v) + '', x + 19, y + 3);
-      }
-      // read-out
-      ctx.textAlign = 'center'; ctx.font = '600 15px system-ui, sans-serif';
-      ctx.fillStyle = hot ? '#e0453a' : cold ? '#3b8be0' : (d ? '#f6e8ff' : '#2a3441');
-      const arrow = T > this.T0 + 0.6 ? '▲ ' : T < this.T0 - 0.6 ? '▼ ' : '';
-      ctx.fillText(arrow + T.toFixed(1) + ' °C', x, top - 16);
+      const tip = this.dry ? [452, 366] : [BX + BW - 36, BBOT - 16], top = this.dry ? [508, 290] : [BX + BW + 2, BTOP - 64];
+      const hdl = [lerp(top[0], tip[0], 0.16), lerp(top[1], tip[1], 0.16)];
+      // cable
+      ctx.strokeStyle = d ? '#3a3f4a' : '#4a505a'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(top[0], top[1]); ctx.bezierCurveTo(top[0] + 26, top[1] - 26, 610, 300, 586, 402); ctx.stroke();
+      // probe: steel stem, black handle
+      ctx.strokeStyle = d ? '#c3ccd8' : '#8a94a2'; ctx.lineWidth = 3.4;
+      ctx.beginPath(); ctx.moveTo(hdl[0], hdl[1]); ctx.lineTo(tip[0], tip[1]); ctx.stroke();
+      ctx.strokeStyle = d ? '#20242c' : '#2c313a'; ctx.lineWidth = 8;
+      ctx.beginPath(); ctx.moveTo(top[0], top[1]); ctx.lineTo(hdl[0], hdl[1]); ctx.stroke();
+      ctx.lineCap = 'butt'; ctx.lineWidth = 1;
+      // meter
+      const T = this.T == null ? 25 : this.T, hot = T > 27, cold = T < 23;
+      ctx.fillStyle = d ? '#2d2540' : '#4a5260'; ctx.beginPath(); ctx.roundRect(538, 398, 96, 62, 9); ctx.fill();
+      ctx.strokeStyle = d ? 'rgba(206,114,245,.55)' : 'rgba(0,0,0,.25)'; ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.fillStyle = '#0b1410'; ctx.beginPath(); ctx.roundRect(545, 405, 82, 30, 5); ctx.fill();
+      ctx.fillStyle = hot ? '#ff8a6e' : cold ? '#7ab8ff' : '#7cf0b4'; ctx.font = '700 15px ui-monospace, Menlo, monospace'; ctx.textAlign = 'center';
+      const arrow = T > this.T0 + 0.6 ? '▲' : T < this.T0 - 0.6 ? '▼' : '';
+      ctx.fillText((T > 150 ? Math.round(T) + '' : T.toFixed(1)) + '°C', 581, 425);
+      if (arrow) { ctx.font = '700 9px system-ui, sans-serif'; ctx.fillText(arrow, 621, 416); }
+      ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.font = '600 9px system-ui, sans-serif'; ctx.fillText('THERMOMETER', 586, 450);
     }
 
     drawShelf(ctx) {
@@ -852,7 +984,41 @@
       }
     }
 
+    // indicator: an amber dropper bottle; its Pasteur pipette is lifted over the beaker and a few drops are squeezed in
+    drawDropper(ctx, it, sx, ps) {
+      const d = this.dark, dm = this.bottleDims(it), base = BENCH - 8, top = base - dm.h + 12;
+      ctx.fillStyle = d ? 'rgba(170,95,35,.8)' : 'rgba(150,80,25,.85)'; ctx.strokeStyle = d ? 'rgba(255,220,180,.6)' : 'rgba(90,50,20,.8)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(sx - 5, top - 8); ctx.lineTo(sx - 5, top - 2); ctx.lineTo(sx - dm.w / 2, top + 6); ctx.lineTo(sx - dm.w / 2, base); ctx.lineTo(sx + dm.w / 2, base); ctx.lineTo(sx + dm.w / 2, top + 6); ctx.lineTo(sx + 5, top - 2); ctx.lineTo(sx + 5, top - 8); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(sx - dm.w / 2 + 3, top + 14, dm.w - 6, 12); ctx.fillStyle = '#1d2733'; ctx.font = '700 7px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillText(it.chem.f, sx, top + 23);
+      const u = ps.stage === 'active' ? ps.u : 0, mv = ps.stage !== 'active' ? 0 : u < 0.22 ? smooth(u / 0.22) : u > 0.8 ? 1 - smooth((u - 0.8) / 0.18) : 1;
+      const home = [sx, top - 30], work = [this.entryOf(it), BTOP - 62];
+      const px = lerp(home[0], work[0], mv), py = lerp(home[1], work[1], mv) - Math.sin(Math.PI * mv) * 40;
+      const surf = this.surfaceY(), tipY = py + 74, drops = [0.36, 0.5, 0.64];
+      let squeeze = 0;
+      drops.forEach((ud, j) => {
+        squeeze = Math.max(squeeze, 1 - Math.min(1, Math.abs(u - ud) / 0.05));
+        const a = (u - ud) / 0.1;
+        if (ps.stage === 'active' && a > 0 && a < 1) {
+          const col = C.indColor(it.id, this.ph0 == null ? 7 : this.ph0) || '#e9f2f8';
+          ctx.fillStyle = rgba(col, 0.95); ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.lineWidth = 0.8;
+          ctx.beginPath(); ctx.ellipse(work[0], lerp(tipY + 3, surf, a * a), 2.4, 3.2, 0, 0, 6.3); ctx.fill(); ctx.stroke();
+        }
+        if (ps.stage === 'active' && a >= 1 && a < 1.6 && this.dropRip !== it.id + j && this.level > 0.03) { this.dropRip = it.id + j; this.ripples.push({ x: work[0], t0: this.clock, amp: 0.6 }); }
+      });
+      // the pipette: glass tube with a narrow tip, red rubber teat on top
+      ctx.strokeStyle = d ? 'rgba(215,235,255,.85)' : 'rgba(90,120,150,.85)'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(px, py + 14); ctx.lineTo(px, py + 58); ctx.stroke();
+      ctx.lineWidth = 1.8; ctx.beginPath(); ctx.moveTo(px, py + 58); ctx.lineTo(px, tipY); ctx.stroke(); ctx.lineCap = 'butt';
+      const bw = 6.5 * (1 - 0.4 * squeeze);
+      ctx.fillStyle = '#c0392b'; ctx.beginPath(); ctx.ellipse(px, py + 4, bw, 11, 0, 0, 6.3); ctx.fill(); ctx.fillRect(px - 4.5, py + 10, 9, 6);
+      if (squeeze > 0.05) { ctx.fillStyle = d ? '#e8d0b8' : '#d9b896'; ctx.beginPath(); ctx.ellipse(px - bw - 3, py + 4, 3.5, 6, 0, 0, 6.3); ctx.fill(); ctx.beginPath(); ctx.ellipse(px + bw + 3, py + 4, 3.5, 6, 0, 0, 6.3); ctx.fill(); }   /* finger and thumb */
+      ctx.lineWidth = 1;
+      ctx.fillStyle = d ? '#e6d6fa' : '#3c4756'; ctx.font = '10.5px system-ui, sans-serif'; ctx.textAlign = 'center';
+      nameLines(it.chem.name.replace(/ \(.*\)/, ''), 12).forEach((ln, k) => ctx.fillText(ln, sx, BENCH + 15 + k * 12));
+    }
+
     drawBottle(ctx, it, sx, ps, idx) {
+      if (it.kind === 'drop') { this.drawDropper(ctx, it, sx, ps); return; }
       const dm = this.bottleDims(it);
       const shelfY = BENCH - dm.h - 8; // mouth y when standing
       const d = this.dark;
@@ -918,8 +1084,25 @@
         const lines = nameLines(it.chem.name.replace(/ \(.*\)/, ''), 12);
         lines.forEach((ln, k) => ctx.fillText(ln, sx, BENCH + 15 + k * 12));
       }
-      // stream
-      if (streaming) {
+      // liquid: one continuous stream that curves off the lip and falls almost straight down, splashing where it lands
+      if (streaming && it.kind === 'liquid') {
+        const u = ps.u, head = smooth((u - 0.38) / 0.07), tail = smooth((u - 0.64) / 0.08);
+        const x0 = mx + 4, y0 = my + 4, x1 = mx + 22, y1 = Math.max(this.surfaceY(), BTOP + 10) + 2;
+        const ya = lerp(y0, y1, tail), yb = lerp(y0, y1, head);
+        const xAt = (yy) => { const fr = clamp((yy - y0) / (y1 - y0), 0, 1); return x0 + (x1 - x0) * Math.sqrt(fr) + Math.sin(yy * 0.13 + this.clock * 24) * 0.7 * fr; };
+        const sc = col ? rgba(col, 0.85) : (this.dark ? 'rgba(170,210,240,.75)' : 'rgba(120,175,215,.8)');
+        [[sc, 4.6, 0], ['rgba(255,255,255,.55)', 1.2, -1]].forEach(([c, lw, off]) => {
+          ctx.strokeStyle = c; ctx.lineWidth = lw * (1 - 0.35 * tail); ctx.lineCap = 'round'; ctx.beginPath();
+          for (let k = 0; k <= 14; k++) { const yy = lerp(ya, yb, k / 14), xx = xAt(yy) + off; if (k) ctx.lineTo(xx, yy); else ctx.moveTo(xx, yy); }
+          ctx.stroke();
+        });
+        ctx.lineCap = 'butt'; ctx.lineWidth = 1;
+        if (head > 0.98 && tail < 0.6 && this.level > 0.02) {
+          ctx.fillStyle = sc;
+          for (let k = 0; k < 5; k++) { const f = (this.clock * 3.1 + k / 5) % 1, side = k % 2 ? 1 : -1; ctx.beginPath(); ctx.arc(x1 + side * (4 + 14 * f), y1 - 10 * Math.sin(Math.PI * f), 1.5, 0, 6.3); ctx.fill(); }
+          if (this.running && this.clock - this.lastPourRip > 0.16) { this.lastPourRip = this.clock; this.ripples.push({ x: x1, t0: this.clock, amp: 0.5 }); }
+        }
+      } else if (streaming) {
         const sc = it.kind === 'liquid' ? (col ? rgba(col, 0.85) : 'rgba(150,200,235,.85)') : it.kind === 'gas' ? 'rgba(220,230,240,.55)' : (it.chem.color || '#ccc');
         const mouthX = mx + Math.cos(tilt) * 0 + Math.sin(tilt) * 0, mouthY = my;
         const tx = BX + BW / 2 - 20, ty = this.dry ? 352 : Math.max(this.surfaceY(), BTOP + 10);
@@ -934,6 +1117,19 @@
 
     drawEffectsOver(ctx) {
       const fx = this.fx, p = this.p;
+      // steam: soft white wisps rise off hot liquid and spread as they cool
+      const sk = this.steamAmount();
+      if (sk > 0.02) {
+        const surf = this.surfaceY(), rgb = this.dark ? '240,244,252' : '150,162,180';
+        for (let i = 0; i < 14; i++) {
+          const ph = (this.clock * 0.28 + i / 14) % 1, x = BX + 30 + ((i * 61) % (BW - 60)) + Math.sin(ph * 6 + i) * 16 * ph, y = surf - 4 - ph * (surf - BTOP + 150);
+          const r = 8 + ph * 26, a = sk * (this.dark ? 0.3 : 0.38) * Math.sin(Math.PI * Math.min(1, ph * 1.25));
+          if (a <= 0.005) continue;
+          const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+          g.addColorStop(0, 'rgba(' + rgb + ',' + a.toFixed(3) + ')'); g.addColorStop(1, 'rgba(' + rgb + ',0)');
+          ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.3); ctx.fill();
+        }
+      }
       // foam / carbon column rising out of the beaker
       if (fx.foam && p > 0) {
         const lvl = smooth(Math.min(1, p / 0.8)) * (fx.foam.height || 1);
@@ -985,7 +1181,7 @@
       }
       if (this.phase === 'pour' && this.t > 0) {
         ctx.fillStyle = this.dark ? '#e6d6fa' : '#3b4a5c'; ctx.font = '600 12px system-ui, sans-serif'; ctx.textAlign = 'left';
-        ctx.fillText('Adding reagents…', 14, 484);
+        ctx.fillText('Adding reagents…', 28, res.timelapse ? 132 : 104);
       }
     }
 

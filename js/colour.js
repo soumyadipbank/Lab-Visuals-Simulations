@@ -25,6 +25,17 @@
     return true;
   };
 
+  // a soluble ionic solid added to an aqueous solution dissolves, so it colours the liquid with its hydrated ions
+  // (white anhydrous CuSO4 gives blue Cu2+(aq)), unless the reaction keeps it as a solid (CuSO4(s) + 5H2O, conc. H2SO4)
+  const dissolves = (id, ids, res) => {
+    const c = CH[id];
+    if (!c || c.phase !== 's' || c.metal || c.insoluble || !c.ions) return false;
+    if (res && res.solidIds && res.solidIds.includes(id)) return false;
+    const lhs = String((res && res.equation && res.equation.mol) || '').split(/[→⇌]/)[0];
+    if (c.f && lhs.includes(c.f + '(s)')) return false;
+    return ids.some((j) => j !== id && CH[j] && !CH[j].conc && (j === 'h2o' || (CH[j].phase === 'aq' && isLiquid(j, res))));
+  };
+
   C.liquidColours = function (ids, res, ph0, ph1) {
     const fx = (res && res.fx) || {};
     const liq = ids.filter((i) => isLiquid(i, res));
@@ -38,6 +49,14 @@
       if (!col) return;
       const s = (vol(i) / total) * kOf(col);
       tot += s; dyes.push([col, s]);
+    });
+    ids.filter((i) => dissolves(i, ids, res)).forEach((i) => {   /* the dissolved solid: about 1 M of its ions in the liquid */
+      CH[i].ions.forEach((k) => {
+        const col = ION[k] && ION[k].col;
+        if (!col) return;
+        const s = (1 / Math.max(1, total)) * kOf(col);
+        tot += s; dyes.push([col, s]);
+      });
     });
     const scale = tot > 1.2 ? 1.2 / tot : 1;
     let c0 = WATER;
