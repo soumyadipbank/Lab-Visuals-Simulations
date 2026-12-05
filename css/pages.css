@@ -155,7 +155,7 @@ details:not([open]) > .lbl-sum::before { content: "▸ "; }
 .btn-sm[aria-pressed="true"] { border-color: var(--magenta); background: rgba(206, 114, 245, .24); }
 .data-table input[type="number"] { width: 5.5em; min-height: 34px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line); background: rgba(10, 3, 22, .55); color: var(--ink); }
 .data-table td.ctl, .data-table th.ctl { text-align: center; }
-.work-lines { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .86rem; line-height: 1.7; margin: 6px 0; padding: 10px 14px; border-radius: 12px; background: rgba(10, 3, 22, .55); border: 1px solid var(--line-soft); }
+.work-lines { font-family: var(--sans); font-variant-numeric: tabular-nums; font-size: .93rem; line-height: 1.8; margin: 6px 0; padding: 10px 14px; border-radius: 12px; background: rgba(10, 3, 22, .55); border: 1px solid var(--line-soft); }
 .tag-ok { color: var(--ok); font-weight: 700; } .tag-bad { color: var(--bad); font-weight: 700; }
 @media (max-width: 700px) { .panel { padding: 14px; border-radius: 16px; } .btn-sm { flex: 1 1 auto; } }
 
