@@ -131,6 +131,8 @@
 .chart-box canvas { width: 100%; display: block; }
 .answer-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
 .answer-form .field { margin: 0; flex: 1; min-width: 150px; }
+.field { grid-template-columns: minmax(0, 1fr); }
+.field select, .field input[type="number"], .field input[type="text"] { width: 100%; min-width: 0; box-sizing: border-box; }
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 @media (max-width: 800px) { .two-col { grid-template-columns: 1fr; } }
 .check-chips { display: flex; flex-wrap: wrap; gap: 6px; }
