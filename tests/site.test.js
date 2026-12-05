@@ -19,6 +19,11 @@ for (const p of ['index.html', 'lab.html', 'school.html', 'bsc.html', 'titration
   ok(p + ' declares <meta name="color-scheme" content="dark light"> (stops phone browsers auto-darkening the light theme)', t.includes('<meta name="color-scheme" content="dark light">'));
   ok(p + ' loads js/theme.js in <head> (light / dark mode before the first paint)', /<head>[\s\S]*<script src="js\/theme.js"><\/script>[\s\S]*<\/head>/.test(t));
 }
+// lab pages typeset formulas with the vendored KaTeX + mhchem
+for (const p of ['lab.html', 'titration.html', 'kinetics.html', 'practicals.html', 'calorimetry.html', 'colorimetry.html', 'salt-analysis.html']) {
+  const t = src(p), head = (t.match(/<head>[\s\S]*<\/head>/) || [''])[0];
+  ['vendor/katex/katex.min.css', 'vendor/katex/katex.min.js', 'vendor/katex/mhchem.min.js', 'vendor/katex/auto-render.min.js', 'js/maths.js'].forEach((x) => { ok(p + ' loads ' + x + ' in <head>', head.includes('"' + x + '"')); ok(x + ' exists', fs.existsSync(path.join(root, x))); });
+}
 // no university names anywhere on the site
 for (const p of fs.readdirSync(root).filter((x) => x.endsWith('.html')).concat(fs.readdirSync(path.join(root, 'js')).map((x) => 'js/' + x))) {
   const t = src(p);

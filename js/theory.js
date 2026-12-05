@@ -8,9 +8,9 @@
   // ================================================================ acid-base titrations
   add('hcl-naoh', {
     p: ['A strong acid and a strong base are both fully ionised, so the reaction in the flask is simply H⁺ + OH⁻ → H₂O. At the equivalence point the moles of OH⁻ added equal the moles of H⁺ present, and the solution contains only NaCl and water, pH 7.', 'Near the equivalence point the pH changes extremely quickly: for 0.1 M solutions a single drop moves it from about pH 4 to pH 10. Any indicator that changes colour inside that jump (phenolphthalein, 8.2–10; methyl orange, 3.1–4.4) marks the end point to within a drop.'],
-    eq: ['HCl(aq) + NaOH(aq) → NaCl(aq) + H₂O(l)', 'net: H⁺(aq) + OH⁻(aq) → H₂O(l)'],
+    eq: ['$\\ce{HCl(aq) + NaOH(aq) -> NaCl(aq) + H2O(l)}$', 'net ionic: $\\ce{H+(aq) + OH-(aq) -> H2O(l)}$'],
     why: ['An indicator is itself a weak acid HIn whose two forms have different colours; it changes colour over about pK ± 1.', 'Rinse the burette with the titrant (water would dilute it) and the pipette with the sample; the conical flask may be wet, because water does not change the moles present.', 'The first titration is a rough one; later ones go drop by drop near the end point until two agree within 0.1 mL.'],
-    calc: ['M₁V₁ = M₂V₂ for a 1 : 1 reaction: M(HCl) = M(NaOH) × V(NaOH) / V(HCl).'],
+    calc: ['For a 1 : 1 reaction $M_1V_1 = M_2V_2$, so $M_{\\text{HCl}} = \\dfrac{M_{\\text{NaOH}}\\,V_{\\text{NaOH}}}{V_{\\text{HCl}}}$.'],
     err: ['Parallax when reading the burette (read the bottom of the meniscus at eye level).', 'NaOH absorbs CO₂ from air, forming carbonate; this is why NaOH is standardised against a primary standard such as oxalic acid.'],
   });
   add('naoh-oxalic', {
@@ -46,9 +46,9 @@
   const PERM = ['Permanganate is a powerful oxidant in acid: MnO₄⁻ + 8H⁺ + 5e⁻ → Mn²⁺ + 4H₂O (E° = +1.51 V). It is intensely purple while Mn²⁺ is nearly colourless, so it acts as its own indicator: the end point is the first permanent faint pink from one drop of excess.', 'The acid must be sulfuric acid. HCl would be oxidised to Cl₂, and HNO₃ is itself an oxidant. Insufficient acid gives brown MnO₂ instead of Mn²⁺.'];
   add('kmno4-oxalic', {
     p: PERM.concat(['KMnO₄ is not a primary standard: it contains MnO₂ and decomposes slowly, so it is standardised against oxalic acid (or sodium oxalate).', 'The reaction is slow at room temperature and is catalysed by its own product, Mn²⁺ (autocatalysis). It is therefore done at 60–70 °C: the first drops decolourise slowly, then the reaction speeds up.']),
-    eq: ['2MnO₄⁻ + 5H₂C₂O₄ + 6H⁺ → 2Mn²⁺ + 10CO₂ + 8H₂O'],
+    eq: ['$\\ce{2MnO4- + 5H2C2O4 + 6H+ -> 2Mn^2+ + 10CO2 + 8H2O}$'],
     why: ['Heating below 60 °C makes the end point sluggish; boiling decomposes oxalic acid.', 'A brown precipitate means too little acid (MnO₂ forming): add more H₂SO₄.'],
-    calc: ['moles MnO₄⁻ = (2/5) moles oxalic acid; M(KMnO₄) = 2 M(ox) V(ox) / (5 V(KMnO₄)).'],
+    calc: ['$n(\\ce{MnO4-}) = \\tfrac{2}{5}\\,n(\\text{oxalic acid})$, so $M_{\\ce{KMnO4}} = \\dfrac{2\\,M_{\\text{ox}}\\,V_{\\text{ox}}}{5\\,V_{\\ce{KMnO4}}}$.'],
     err: ['Read the top of the meniscus: KMnO₄ is too dark to see the bottom.', 'Standardise freshly: KMnO₄ slowly decomposes, faster in light.'],
   });
   add('mohr-kmno4', {
@@ -423,7 +423,7 @@
     const list = (h, a) => (a && a.length ? '<h4>' + h + '</h4><ul>' + a.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '');
     sec.innerHTML = '<details' + (open ? ' open' : '') + '><summary><span class="th-tag">The science</span> How this experiment works</summary>' +
       (e.p || []).map((x) => '<p>' + esc(x) + '</p>').join('') +
-      (e.eq && e.eq.length ? '<h4>Reactions and equations</h4><div class="work-lines">' + e.eq.map(esc).join('<br>') + '</div>' : '') +
+      (e.eq && e.eq.length ? '<h4>Reactions and equations</h4><div class="eq-list">' + e.eq.map((x) => '<div class="eq">' + esc(x) + '</div>').join('') + '</div>' : '') +
       list('Why the method is done this way', e.why) + list('Calculation', e.calc) + list('Sources of error and precautions', e.err) + '</details>';
   };
   T.has = (id) => !!T.DB[id];

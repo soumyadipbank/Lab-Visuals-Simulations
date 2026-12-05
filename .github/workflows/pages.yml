@@ -23,6 +23,7 @@ jobs:
       - run: node tests/salts.test.js
       - run: node tests/site.test.js
       - run: node tests/theory.test.js
+      - run: node tests/tex.test.js
   deploy:
     needs: test
     runs-on: ubuntu-latest
